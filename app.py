@@ -1,0 +1,527 @@
+"""
+SignalOn — Streamlit entry point.
+
+Run with:
+    streamlit run app.py
+"""
+
+from __future__ import annotations
+
+import streamlit as st
+
+from signalon.ui.theme import PALETTE, apply_theme, signal_card
+
+st.set_page_config(
+    page_title="SignalOn",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+apply_theme()
+
+
+def main():
+    with st.sidebar:
+        st.markdown("## SignalOn")
+        st.markdown(
+            f"<p style='color: {PALETTE['text_muted']}; "
+            f"font-size: 0.7rem; margin-top: 0.25rem; "
+            f"text-transform: uppercase; letter-spacing: 0.12em; "
+            f"font-weight: 600;'>Three signals. One view.</p>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            f"<hr style='border-top: 2px solid {PALETTE['violet_500']}; "
+            f"width: 40px; margin: 1rem 0 1.5rem 0;'>",
+            unsafe_allow_html=True,
+        )
+
+        page = st.radio(
+            "Navigate",
+            options=[
+                "Home",
+                "Ticker explorer",
+                "Filing analyzer",
+                "Live sentiment",
+                "Divergence signals",
+                "Backtest view",
+                "Methodology",
+            ],
+            label_visibility="collapsed",
+        )
+
+        st.markdown("<br><br>", unsafe_allow_html=True)
+        st.markdown(
+            f"<p style='color: {PALETTE['text_muted']}; font-size: 0.65rem; "
+            f"text-align: center; text-transform: uppercase; "
+            f"letter-spacing: 0.15em; font-weight: 600;'>v0.1 — Early access</p>",
+            unsafe_allow_html=True,
+        )
+
+    if page == "Home":
+        render_home()
+    elif page == "Ticker explorer":
+        render_ticker_explorer()
+    elif page == "Filing analyzer":
+        render_earnings_analyzer()
+    elif page == "Live sentiment":
+        render_live_sentiment()
+    elif page == "Divergence signals":
+        render_divergence()
+    elif page == "Backtest view":
+        render_backtest()
+    elif page == "Methodology":
+        render_methodology()
+
+
+def render_home():
+    st.markdown("# SignalOn")
+    st.markdown(
+        '<p class="tagline">Three signals. One view. '
+        'Catch the moments they <em>disagree</em>.</p>',
+        unsafe_allow_html=True,
+    )
+
+    col1, col2, col3 = st.columns(3, gap="medium")
+    with col1:
+        signal_card(
+            "01",
+            "What management said",
+            "Earnings call transcripts run through FinBERT. "
+            "Tone scores, hedging detection, theme extraction.",
+        )
+    with col2:
+        signal_card(
+            "02",
+            "What the crowd thinks",
+            "Live Reddit and news sentiment, scored continuously. "
+            "Rolling trends, spike alerts, divergence flags.",
+        )
+    with col3:
+        signal_card(
+            "03",
+            "What the price did",
+            "Actual returns at 1d, 1w, 1m, 3m post-event. "
+            "The validation layer that grounds every signal.",
+        )
+
+    st.markdown("<br>", unsafe_allow_html=True)
+    st.markdown("---")
+
+    st.markdown("### Why divergence matters")
+    st.markdown(
+        f"""
+        <p style="color: {PALETTE['text_secondary']}; line-height: 1.75;
+                  font-size: 1.0625rem; max-width: 720px; font-weight: 400;">
+        Most sentiment tools score one source in isolation.
+        SignalOn triangulates three independent signals and flags the
+        moments they disagree. Historically, those disagreements precede
+        outsized moves: management hedges while the crowd cheers, or
+        management is confident while the crowd panics. Either way,
+        somebody is wrong — and that's the trade.
+        </p>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("<br>", unsafe_allow_html=True)
+    st.info("Use the sidebar to start exploring. "
+            "The Earnings Call Analyzer has a working demo.")
+
+
+def render_ticker_explorer():
+    st.markdown("# Ticker explorer")
+    st.markdown(
+        f'<p style="color: {PALETTE["text_muted"]}; '
+        f'margin-top: -0.5rem; font-size: 1.0625rem;">'
+        f'Search any ticker to see all three signals in one place.</p>',
+        unsafe_allow_html=True,
+    )
+
+    ticker = st.text_input("Ticker", value="AAPL", max_chars=8).upper().strip()
+
+    if not ticker:
+        return
+
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        st.metric("Mgmt tone", "—",
+                  help="From most recent earnings call (coming soon)")
+    with col2:
+        st.metric("Crowd sentiment 24h", "—",
+                  help="Live Reddit + news (coming soon)")
+    with col3:
+        st.metric("Last 1d return", "—",
+                  help="Most recent close vs prior")
+
+    st.markdown("<br>", unsafe_allow_html=True)
+    st.warning("The unified ticker view is the week 6 milestone. "
+               "Use the dedicated pages in the sidebar in the meantime.")
+
+
+def render_earnings_analyzer():
+    st.markdown("# Filing analyzer")
+    st.markdown(
+        f'<p style="color: {PALETTE["text_muted"]}; '
+        f'margin-top: -0.5rem; font-size: 1.0625rem;">'
+        f'Pull SEC filings and score management tone.</p>',
+        unsafe_allow_html=True,
+    )
+
+    # Initialize database
+    from signalon.data.database import init_db
+    init_db()
+
+    ticker = st.text_input("Enter ticker", value="AAPL", max_chars=8).upper().strip()
+
+    if not ticker:
+        st.info("Enter a ticker to get started.")
+        return
+
+    if st.button("Fetch recent filings", type="primary"):
+        with st.spinner(f"Fetching filings for {ticker} from SEC EDGAR..."):
+            from signalon.data.edgar import get_recent_filings
+            from signalon.data.database import save_filing
+            
+            filings = get_recent_filings(ticker, forms=("10-Q", "10-K"), limit=5)
+            
+            if not filings:
+                st.error(f"No filings found for {ticker}. Check the ticker symbol.")
+                return
+            
+            # Cache them
+            for f in filings:
+                save_filing(
+                    ticker=f.ticker,
+                    form_type=f.form,
+                    filing_date=f.filing_date,
+                    accession=f.accession,
+                    url=f.url,
+                )
+            
+            st.success(f"Found {len(filings)} recent filings for {ticker}.")
+            st.session_state["current_ticker"] = ticker
+            st.session_state["show_filings"] = True
+
+    # Show cached filings if available
+    if st.session_state.get("show_filings") and st.session_state.get("current_ticker") == ticker:
+        st.markdown("---")
+        st.markdown("### Recent filings")
+        
+        from signalon.data.database import get_recent_filings_for_ticker
+        cached = get_recent_filings_for_ticker(ticker, limit=5)
+        
+        if not cached:
+            st.warning("No cached filings. Click 'Fetch recent filings' first.")
+            return
+        
+        for filing in cached:
+            with st.expander(f"{filing.form_type} filed {filing.filing_date}"):
+                st.caption(f"Accession: {filing.accession}")
+                st.caption(f"[View on SEC EDGAR]({filing.url})")
+                
+                if st.button(f"Analyze this filing", key=filing.accession):
+                    analyze_filing(filing)
+
+def analyze_filing(filing):
+    """Analyze a filing with FinBERT and fetch price returns."""
+    from signalon.data.database import (
+        get_sentiment_for_filing, 
+        save_sentiment,
+        get_returns_for_filing,
+        save_returns,
+    )
+    from signalon.data.edgar import fetch_and_extract_mda
+    from signalon.data.returns import get_returns
+    from signalon.nlp.finbert import score_long_document
+    
+    # Check sentiment cache first
+    cached_sentiment = get_sentiment_for_filing(filing.id)
+    
+    if cached_sentiment:
+        st.success("Using cached sentiment analysis.")
+        result_label = cached_sentiment.label
+        result_confidence = cached_sentiment.confidence
+        result_pos = cached_sentiment.positive
+        result_neg = cached_sentiment.negative
+        result_neu = cached_sentiment.neutral
+        result_signed = cached_sentiment.signed_score
+    else:
+        with st.spinner("Downloading filing and extracting MD&A section..."):
+            mda_text = fetch_and_extract_mda(filing)
+        
+        if not mda_text:
+            st.error("Could not extract MD&A section from this filing.")
+            return
+        
+        st.info(f"Extracted {len(mda_text):,} characters. Running FinBERT...")
+        
+        with st.spinner("Scoring sentiment (this may take 30-60 seconds)..."):
+            result = score_long_document(mda_text)
+        
+        # Cache sentiment
+        save_sentiment(
+            filing_id=filing.id,
+            ticker=filing.ticker,
+            label=result.label,
+            confidence=result.confidence,
+            positive=result.positive,
+            negative=result.negative,
+            neutral=result.neutral,
+            signed_score=result.signed_score,
+        )
+        
+        result_label = result.label
+        result_confidence = result.confidence
+        result_pos = result.positive
+        result_neg = result.negative
+        result_neu = result.neutral
+        result_signed = result.signed_score
+    
+    # Fetch price returns
+    cached_returns = get_returns_for_filing(filing.id)
+    
+    if cached_returns:
+        st.success("Using cached price returns.")
+        returns_data = cached_returns
+    else:
+        with st.spinner("Fetching price returns from filing date..."):
+            returns_snapshot = get_returns(filing.ticker, filing.filing_date)
+        
+        # Cache returns
+        save_returns(
+            filing_id=filing.id,
+            ticker=filing.ticker,
+            reference_date=filing.filing_date,
+            return_1d=returns_snapshot.horizons.get("1d"),
+            return_1w=returns_snapshot.horizons.get("1w"),
+            return_1m=returns_snapshot.horizons.get("1m"),
+            return_3m=returns_snapshot.horizons.get("3m"),
+            return_6m=returns_snapshot.horizons.get("6m"),
+        )
+        
+        returns_data = get_returns_for_filing(filing.id)
+    
+    # Display sentiment results
+    tone_color = {
+        "positive": PALETTE["sage_500"],
+        "negative": PALETTE["rose_500"],
+        "neutral": PALETTE["text_muted"],
+    }[result_label]
+    
+    st.markdown(
+        f"""
+        <div style="background: white; padding: 1.75rem 2rem;
+                    border-radius: 4px; border: 1px solid {PALETTE['border_soft']};
+                    border-left: 4px solid {tone_color};
+                    margin: 1.5rem 0;">
+            <p style="color: {PALETTE['text_muted']}; font-size: 0.7rem;
+                      text-transform: uppercase; letter-spacing: 0.12em;
+                      font-weight: 700; margin: 0 0 0.5rem;">
+                Management tone
+            </p>
+            <p style="font-family: 'Fraunces', serif; font-size: 2.5rem;
+                      font-weight: 900; color: {tone_color};
+                      margin: 0; letter-spacing: -0.02em;
+                      text-transform: lowercase;">
+                {result_label}
+            </p>
+            <p style="color: {PALETTE['text_secondary']}; font-size: 0.875rem;
+                      margin: 0.375rem 0 0; font-weight: 500;">
+                Confidence: {result_confidence:.0%}
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    
+    st.markdown("### Sentiment breakdown")
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        st.metric("Positive", f"{result_pos:.1%}")
+    with col2:
+        st.metric("Neutral", f"{result_neu:.1%}")
+    with col3:
+        st.metric("Negative", f"{result_neg:.1%}")
+    with col4:
+        st.metric("Signed score", f"{result_signed:+.2f}")
+    
+    # Display returns
+    st.markdown("---")
+    st.markdown("### What the price did")
+    st.caption(f"Returns measured from filing date: {filing.filing_date}")
+    
+    col1, col2, col3, col4, col5 = st.columns(5)
+    
+    def format_return(val):
+        if val is None:
+            return "—"
+        return f"{val:+.1f}%"
+    
+    with col1:
+        st.metric("1 day", format_return(returns_data.return_1d))
+    with col2:
+        st.metric("1 week", format_return(returns_data.return_1w))
+    with col3:
+        st.metric("1 month", format_return(returns_data.return_1m))
+    with col4:
+        st.metric("3 months", format_return(returns_data.return_3m))
+    with col5:
+        st.metric("6 months", format_return(returns_data.return_6m))
+
+def render_live_sentiment():
+    st.markdown("# Live sentiment")
+    st.markdown(
+        f'<p style="color: {PALETTE["text_muted"]}; '
+        f'margin-top: -0.5rem; font-size: 1.0625rem;">'
+        f'Real-time Reddit and news sentiment per ticker.</p>',
+        unsafe_allow_html=True,
+    )
+    st.warning("Coming in week 4. Reddit and News pipelines under construction.")
+
+
+def render_divergence():
+    st.markdown("# Divergence signals")
+    st.markdown(
+        f'<p style="color: {PALETTE["text_muted"]}; '
+        f'margin-top: -0.5rem; font-size: 1.0625rem;">'
+        f'When management tone and crowd sentiment disagree.</p>',
+        unsafe_allow_html=True,
+    )
+    st.warning("Coming in week 5. Requires the divergence ML model.")
+
+
+def render_methodology():
+    st.markdown("# Methodology")
+    st.markdown(
+        f"""
+        <p style="color: {PALETTE['text_secondary']}; line-height: 1.75;
+                  font-size: 1.0625rem; max-width: 720px;">
+        Every signal in SignalOn is computed transparently from public data,
+        with its data quality tagged honestly: real (live API data),
+        curated (manually verified), or estimated (interpolated).
+        </p>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("### Data sources")
+    st.markdown("""
+- **Earnings call transcripts**: SEC EDGAR (free, public). 8-K, 10-Q, 10-K filings.
+- **Crowd sentiment**: Reddit API (PRAW) and financial news RSS feeds.
+- **Price data**: yfinance (Yahoo Finance backend).
+    """)
+
+    st.markdown("### Models")
+    st.markdown("""
+- **Management tone**: [FinBERT](https://huggingface.co/ProsusAI/finbert) — a BERT
+  model fine-tuned on financial communications. Outputs probabilities over
+  positive, negative, and neutral classes.
+- **Crowd sentiment**: FinBERT applied to Reddit posts and news headlines,
+  aggregated per ticker over rolling time windows.
+- **Divergence detector**: XGBoost classifier trained on historical pairs of
+  (management tone, crowd sentiment, macro regime) mapped to forward return direction.
+    """)
+
+    st.markdown("### Limitations")
+    st.markdown("""
+- SEC filings are not full earnings call transcripts. True transcript integration
+  is on the roadmap.
+- Reddit sentiment is biased toward retail and may diverge from institutional flows.
+- Divergence model is statistical, not causal. Divergence does not guarantee a move.
+    """)
+
+def render_backtest():
+    st.markdown("# Backtest view")
+    st.markdown(
+        f'<p style="color: {PALETTE["text_muted"]}; '
+        f'margin-top: -0.5rem; font-size: 1.0625rem;">'
+        f'All analyzed filings with sentiment and actual returns.</p>',
+        unsafe_allow_html=True,
+    )
+    
+    from signalon.data.database import init_db, get_all_analyzed_filings
+    init_db()
+    
+    filings = get_all_analyzed_filings()
+    
+    if not filings:
+        st.info("No filings analyzed yet. Go to Filing Analyzer to get started.")
+        return
+    
+    st.markdown(f"**{len(filings)} filings analyzed**")
+    st.markdown("---")
+    
+    # Create a table view
+    import pandas as pd
+    
+    df = pd.DataFrame(filings)
+    
+    # Reorder and rename columns for display
+    display_df = df[[
+        "ticker", "form_type", "filing_date", "label", 
+        "signed_score", "return_1d", "return_1w", "return_1m", "return_3m"
+    ]].copy()
+    
+    display_df.columns = [
+        "Ticker", "Form", "Date", "Tone", 
+        "Score", "1d", "1w", "1m", "3m"
+    ]
+    
+    # Format percentages
+    for col in ["1d", "1w", "1m", "3m"]:
+        display_df[col] = display_df[col].apply(
+            lambda x: f"{x:+.1f}%" if pd.notna(x) else "—"
+        )
+    
+    display_df["Score"] = display_df["Score"].apply(lambda x: f"{x:+.2f}")
+    
+    st.dataframe(
+        display_df,
+        use_container_width=True,
+        hide_index=True,
+    )
+    
+    # Summary stats
+    st.markdown("---")
+    st.markdown("### Summary statistics")
+    
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
+        positive_count = sum(1 for f in filings if f["label"] == "positive")
+        st.metric("Positive filings", positive_count)
+    
+    with col2:
+        negative_count = sum(1 for f in filings if f["label"] == "negative")
+        st.metric("Negative filings", negative_count)
+    
+    with col3:
+        neutral_count = sum(1 for f in filings if f["label"] == "neutral")
+        st.metric("Neutral filings", neutral_count)
+    
+    # Direction accuracy (simple version)
+    st.markdown("---")
+    st.markdown("### Direction accuracy")
+    st.caption("Did positive tone predict positive 1-month returns?")
+    
+    correct_1m = 0
+    total_1m = 0
+    
+    for f in filings:
+        if f["return_1m"] is not None:
+            total_1m += 1
+            predicted_direction = 1 if f["signed_score"] > 0 else -1
+            actual_direction = 1 if f["return_1m"] > 0 else -1
+            if predicted_direction == actual_direction:
+                correct_1m += 1
+    
+    if total_1m > 0:
+        accuracy = (correct_1m / total_1m) * 100
+        st.metric("1-month direction accuracy", f"{accuracy:.1f}%", 
+                  help=f"{correct_1m} correct out of {total_1m} filings")
+    else:
+        st.info("Not enough data yet for accuracy calculation.")
+
+if __name__ == "__main__":
+    main()
