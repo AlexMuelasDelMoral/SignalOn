@@ -43,7 +43,7 @@ def main():
                 "Ticker explorer",
                 "Filing analyzer",
                 "Live sentiment",
-                "Divergence signals",
+                "Market Pulse",
                 "Backtest view",
                 "Methodology",
             ],
@@ -66,7 +66,7 @@ def main():
         render_filing_analyzer()
     elif page == "Live sentiment":
         render_live_sentiment()
-    elif page == "Divergence signals":
+    elif page == "Market Pulse":
         render_divergence()
     elif page == "Backtest view":
         render_backtest()
@@ -412,16 +412,38 @@ def render_live_sentiment():
     if fetch_button:
         with st.spinner(f"Fetching news for {ticker} from the last {hours_back} hours..."):
             articles = get_news_for_ticker(ticker, hours_back=hours_back)
-        
-        if not articles:
-            st.warning(f"No news articles found for {ticker} in the last {hours_back} hours. "
-                      f"Try a different ticker or extend the time window.")
-            return
-        
-        st.info(f"Found {len(articles)} articles mentioning {ticker}. Scoring with FinBERT...")
-        
-        with st.spinner("Analyzing sentiment (this may take 15-30 seconds)..."):
-            agg = aggregate_sentiment_for_ticker(ticker, articles, time_window_hours=hours_back)
+    
+    if not articles:
+        st.warning(f"No news articles found for {ticker} in the last {hours_back} hours. "
+                  f"Try a different ticker or extend the time window.")
+        return
+    
+    st.info(f"Found {len(articles)} articles mentioning {ticker}. Scoring with FinBERT...")
+    
+    # Analyze sentiment
+    with st.spinner("Analyzing sentiment (this may take 15-30 seconds)..."):
+        agg = aggregate_sentiment_for_ticker(ticker, articles, time_window_hours=hours_back)
+    
+    # Also analyze market impact and save to database
+    from signalon.sentiment.market_impact import analyze_impact
+    from signalon.data.database import save_news_impact
+    
+    impact_count = 0
+    for article in articles:
+        impacts = analyze_impact(article.title, article.summary or "")
+        for impact in impacts:
+            save_news_impact(
+                article_title=article.title,
+                article_link=article.link,
+                asset_name=impact.asset_name,
+                asset_class=impact.asset_class,
+                direction=impact.direction,
+                confidence=impact.confidence,
+            )
+            impact_count += 1
+    
+    if impact_count > 0:
+        st.success(f"Detected {impact_count} cross-asset impacts (view in Market Pulse)")
         
         # Save to cache
         save_news_sentiment(
@@ -620,17 +642,189 @@ def display_sentiment_results_from_agg(agg, ticker: str, hours: int, articles):
             if article.summary:
                 st.markdown(f"_{article.summary[:200]}..._")
 
-
 def render_divergence():
-    st.markdown("# Divergence signals")
+    st.markdown("# Market pulse")
     st.markdown(
         f'<p style="color: {PALETTE["text_muted"]}; '
         f'margin-top: -0.5rem; font-size: 1.0625rem;">'
-        f'When management tone and crowd sentiment disagree.</p>',
+        f'Top financial news and cross-asset impact analysis.</p>',
         unsafe_allow_html=True,
     )
-    st.warning("Coming in week 5. Requires the divergence ML model.")
+    
+    from signalon.data.database import init_db, get_impacts_grouped_by_article
+    from signalon.sentiment.market_impact import get_display_name, ASSET_CATEGORIES
+    
+    init_db()
+    
+    st.markdown("---")
+    
+    # Filter controls
+    col1, col2 = st.columns([3, 1])
+    with col1:
+        asset_filter = st.selectbox(
+            "Filter by asset class",
+            options=["all", "equities", "etfs", "bonds", "commodities", "fx", "other"],
+            format_func=lambda x: x.capitalize() if x != "all" else "All assets",
+        )
+    with col2:
+        hours_back = st.selectbox("Time window", options=[4, 12, 24, 48], index=2, format_func=lambda x: f"{x}h")
+    
+    fetch_button = st.button("Refresh market pulse", type="primary")
+    
+    if fetch_button:
+        with st.spinner("Fetching latest financial news and analyzing impact..."):
+            from signalon.sentiment.news import fetch_all_news
+            from signalon.sentiment.market_impact import analyze_impact
+            from signalon.data.database import save_news_impact
+            
+            # Fetch fresh news
+            articles = fetch_all_news(max_per_source=20)
+            
+            if not articles:
+                st.error("Could not fetch news. Please try again.")
+                return
+            
+            # Analyze impact for each article
+            saved_count = 0
+            for article in articles[:30]:  # Process top 30 articles
+                impacts = analyze_impact(article.title, article.summary or "")
+                
+                if impacts:
+                    for impact in impacts:
+                        save_news_impact(
+                            article_title=article.title,
+                            article_link=article.link,
+                            asset_name=impact.asset_name,
+                            asset_class=impact.asset_class,
+                            direction=impact.direction,
+                            confidence=impact.confidence,
+                        )
+                        saved_count += 1
+            
+            st.success(f"Analyzed {len(articles[:30])} articles with {saved_count} asset impacts detected.")
+            st.session_state["market_pulse_refreshed"] = True
+    
+    # Display impacts
+    st.markdown("---")
+    
+    filter_val = None if asset_filter == "all" else asset_filter
+    articles = get_impacts_grouped_by_article(hours=hours_back, asset_class=filter_val)
+    
+    if not articles:
+        st.info("No market-moving news found in the selected time window. Click 'Refresh market pulse' to fetch the latest news.")
+        return
+    
+    # Group by recency
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
+    
+    recent = []  # Last 2 hours
+    today = []   # 2-12 hours
+    older = []   # 12+ hours
+    
+    for article in articles:
+        created_str = article["created_at"]
+        # Handle both with and without timezone
+        if "+" in created_str or created_str.endswith("Z"):
+            created = datetime.fromisoformat(created_str.replace("Z", "+00:00"))
+        else:
+            created = datetime.fromisoformat(created_str).replace(tzinfo=timezone.utc)
+        
+        age_hours = (now - created).total_seconds() / 3600
+        
+        if age_hours < 2:
+            recent.append(article)
+        elif age_hours < 12:
+            today.append(article)
+        else:
+            older.append(article)
+    
+    # Render sections
+    if recent:
+        st.markdown("### Breaking now")
+        render_impact_cards(recent)
+    
+    if today:
+        st.markdown(f"### Last {hours_back} hours" if not recent else "### Earlier today")
+        render_impact_cards(today)
+    
+    if older and hours_back > 12:
+        st.markdown("### Yesterday")
+        render_impact_cards(older[:10])
 
+
+def render_impact_cards(articles: list[dict]):
+    """Render impact cards for news articles."""
+    from signalon.sentiment.market_impact import get_display_name
+    from datetime import datetime, timezone
+    
+    for article in articles:
+        # Determine overall sentiment
+        bullish_count = sum(1 for i in article["impacts"] if i["direction"] == "bullish")
+        bearish_count = sum(1 for i in article["impacts"] if i["direction"] == "bearish")
+        
+        if bullish_count > bearish_count:
+            badge_color = PALETTE["sage_500"]
+            badge_bg = "#EAF3DE"
+            badge_text = "BULLISH"
+        elif bearish_count > bullish_count:
+            badge_color = PALETTE["rose_500"]
+            badge_bg = "#FAECE7"
+            badge_text = "BEARISH"
+        else:
+            badge_color = PALETTE["text_muted"]
+            badge_bg = PALETTE["bg_secondary"]
+            badge_text = "NEUTRAL"
+        
+        # Time ago
+        created_str = article["created_at"]
+        if "+" in created_str or created_str.endswith("Z"):
+            created = datetime.fromisoformat(created_str.replace("Z", "+00:00"))
+        else:
+            created = datetime.fromisoformat(created_str).replace(tzinfo=timezone.utc)
+        
+        now = datetime.now(timezone.utc)
+        age_minutes = int((now - created).total_seconds() / 60)
+        
+        if age_minutes < 60:
+            time_ago = f"{age_minutes}m ago"
+        elif age_minutes < 1440:
+            time_ago = f"{age_minutes // 60}h ago"
+        else:
+            time_ago = f"{age_minutes // 1440}d ago"
+        
+        # Build impact tags HTML (deduplicated)
+        seen_assets = set()
+        unique_impacts = []
+        for impact in article["impacts"]:
+            if impact["asset_name"] not in seen_assets:
+                seen_assets.add(impact["asset_name"])
+                unique_impacts.append(impact)
+        
+        impact_tags = ""
+        for impact in unique_impacts[:8]:
+            direction = impact["direction"]
+            
+            if direction == "bullish":
+                arrow = "▲"
+                tag_color = PALETTE["violet_700"]
+                tag_bg = PALETTE["violet_50"]
+            elif direction == "bearish":
+                arrow = "▼"
+                tag_color = PALETTE["rose_500"]
+                tag_bg = "#FAECE7"
+            else:
+                arrow = "—"
+                tag_color = PALETTE["text_muted"]
+                tag_bg = PALETTE["bg_secondary"]
+            
+            display_name = get_display_name(impact["asset_name"])
+            impact_tags += f'<span style="display:inline-block;background:{tag_bg};color:{tag_color};font-size:11px;font-weight:600;padding:4px 10px;border-radius:4px;margin:0 6px 6px 0;letter-spacing:0.02em;">{display_name} <span style="font-size:10px;">{arrow}</span></span>'
+        
+        # Render entire card as one HTML block
+        card_html = f"""<div style="background:white;border:0.5px solid {PALETTE['border_soft']};border-left:3px solid {PALETTE['violet_500']};border-radius:4px;padding:1.25rem 1.5rem;margin-bottom:16px;"><div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;"><span style="background:{badge_bg};color:{badge_color};font-size:10px;font-weight:700;padding:3px 9px;border-radius:3px;letter-spacing:0.08em;">{badge_text}</span><span style="font-size:11px;color:{PALETTE['text_muted']};font-weight:600;letter-spacing:0.06em;text-transform:uppercase;">{time_ago}</span></div><div style="font-family:'Fraunces',serif;font-size:18px;font-weight:600;line-height:1.35;margin-bottom:14px;color:{PALETTE['text_primary']};letter-spacing:-0.01em;">{article["article_title"]}</div><div style="margin-bottom:10px;">{impact_tags}</div><a href="{article["article_link"]}" target="_blank" style="font-size:11px;color:{PALETTE['violet_500']};text-decoration:none;font-weight:600;text-transform:uppercase;letter-spacing:0.1em;">Read article →</a></div>"""
+        
+        st.markdown(card_html, unsafe_allow_html=True)
 
 def render_backtest():
     st.markdown("# Backtest view")
