@@ -63,7 +63,7 @@ def main():
     elif page == "Ticker explorer":
         render_ticker_explorer()
     elif page == "Filing analyzer":
-        render_earnings_analyzer()
+        render_filing_analyzer()
     elif page == "Live sentiment":
         render_live_sentiment()
     elif page == "Divergence signals":
@@ -126,7 +126,7 @@ def render_home():
 
     st.markdown("<br>", unsafe_allow_html=True)
     st.info("Use the sidebar to start exploring. "
-            "The Earnings Call Analyzer has a working demo.")
+            "The Filing Analyzer has a working demo.")
 
 
 def render_ticker_explorer():
@@ -159,7 +159,7 @@ def render_ticker_explorer():
                "Use the dedicated pages in the sidebar in the meantime.")
 
 
-def render_earnings_analyzer():
+def render_filing_analyzer():
     st.markdown("# Filing analyzer")
     st.markdown(
         f'<p style="color: {PALETTE["text_muted"]}; '
@@ -222,6 +222,7 @@ def render_earnings_analyzer():
                 
                 if st.button(f"Analyze this filing", key=filing.accession):
                     analyze_filing(filing)
+
 
 def analyze_filing(filing):
     """Analyze a filing with FinBERT and fetch price returns."""
@@ -369,15 +370,255 @@ def analyze_filing(filing):
     with col5:
         st.metric("6 months", format_return(returns_data.return_6m))
 
+
 def render_live_sentiment():
     st.markdown("# Live sentiment")
     st.markdown(
         f'<p style="color: {PALETTE["text_muted"]}; '
         f'margin-top: -0.5rem; font-size: 1.0625rem;">'
-        f'Real-time Reddit and news sentiment per ticker.</p>',
+        f'Real-time news sentiment per ticker.</p>',
         unsafe_allow_html=True,
     )
-    st.warning("Coming in week 4. Reddit and News pipelines under construction.")
+    
+    from signalon.data.database import init_db, get_recent_news_sentiment, save_news_sentiment
+    from signalon.sentiment.news import get_news_for_ticker
+    from signalon.sentiment.aggregator import aggregate_sentiment_for_ticker
+    
+    init_db()
+    
+    st.markdown("---")
+    
+    ticker = st.text_input("Enter ticker to analyze news sentiment", value="AAPL", max_chars=8).upper().strip()
+    
+    col1, col2 = st.columns([3, 1])
+    with col1:
+        hours_back = st.slider("Time window (hours)", min_value=6, max_value=72, value=24, step=6)
+    with col2:
+        st.markdown("<br>", unsafe_allow_html=True)
+        fetch_button = st.button("Fetch news sentiment", type="primary")
+    
+    if not ticker:
+        st.info("Enter a ticker to get started.")
+        return
+    
+    # Check cache first
+    cached = get_recent_news_sentiment(ticker, hours=1)  # Cache valid for 1 hour
+    
+    if cached and not fetch_button:
+        st.success(f"Using cached sentiment from {cached.fetched_at} UTC")
+        display_sentiment_results(cached, ticker, hours_back)
+        return
+    
+    if fetch_button:
+        with st.spinner(f"Fetching news for {ticker} from the last {hours_back} hours..."):
+            articles = get_news_for_ticker(ticker, hours_back=hours_back)
+        
+        if not articles:
+            st.warning(f"No news articles found for {ticker} in the last {hours_back} hours. "
+                      f"Try a different ticker or extend the time window.")
+            return
+        
+        st.info(f"Found {len(articles)} articles mentioning {ticker}. Scoring with FinBERT...")
+        
+        with st.spinner("Analyzing sentiment (this may take 15-30 seconds)..."):
+            agg = aggregate_sentiment_for_ticker(ticker, articles, time_window_hours=hours_back)
+        
+        # Save to cache
+        save_news_sentiment(
+            ticker=ticker,
+            article_count=agg.article_count,
+            time_window_hours=agg.time_window_hours,
+            avg_positive=agg.avg_positive,
+            avg_negative=agg.avg_negative,
+            avg_neutral=agg.avg_neutral,
+            avg_signed_score=agg.avg_signed_score,
+            positive_count=agg.positive_count,
+            negative_count=agg.negative_count,
+            neutral_count=agg.neutral_count,
+            dominant_label=agg.dominant_label,
+        )
+        
+        # Display results
+        display_sentiment_results_from_agg(agg, ticker, hours_back, articles)
+
+
+def display_sentiment_results(cached, ticker: str, hours: int):
+    """Display cached sentiment results."""
+    st.markdown("---")
+    st.markdown(f"### News sentiment for {ticker}")
+    st.caption(f"Based on {cached.article_count} articles from the last {hours} hours")
+    
+    # Main sentiment card
+    tone_color = {
+        "positive": PALETTE["sage_500"],
+        "negative": PALETTE["rose_500"],
+        "neutral": PALETTE["text_muted"],
+    }[cached.dominant_label]
+    
+    st.markdown(
+        f"""
+        <div style="background: white; padding: 1.75rem 2rem;
+                    border-radius: 4px; border: 1px solid {PALETTE['border_soft']};
+                    border-left: 4px solid {tone_color};
+                    margin: 1rem 0;">
+            <p style="color: {PALETTE['text_muted']}; font-size: 0.7rem;
+                      text-transform: uppercase; letter-spacing: 0.12em;
+                      font-weight: 700; margin: 0 0 0.5rem;">
+                Dominant news tone
+            </p>
+            <p style="font-family: 'Fraunces', serif; font-size: 2.5rem;
+                      font-weight: 900; color: {tone_color};
+                      margin: 0; letter-spacing: -0.02em;
+                      text-transform: lowercase;">
+                {cached.dominant_label}
+            </p>
+            <p style="color: {PALETTE['text_secondary']}; font-size: 0.875rem;
+                      margin: 0.375rem 0 0; font-weight: 500;">
+                {cached.article_count} articles analyzed
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    
+    # Metrics
+    st.markdown("### Sentiment breakdown")
+    col1, col2, col3, col4 = st.columns(4)
+    
+    with col1:
+        st.metric("Positive", f"{cached.avg_positive:.1%}")
+    with col2:
+        st.metric("Neutral", f"{cached.avg_neutral:.1%}")
+    with col3:
+        st.metric("Negative", f"{cached.avg_negative:.1%}")
+    with col4:
+        st.metric("Signed score", f"{cached.avg_signed_score:+.2f}")
+    
+    # Distribution
+    st.markdown("---")
+    st.markdown("### Article distribution")
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
+        st.metric("Positive articles", cached.positive_count)
+    with col2:
+        st.metric("Neutral articles", cached.neutral_count)
+    with col3:
+        st.metric("Negative articles", cached.negative_count)
+    
+    # Spike detection
+    baseline = 0.0
+    is_spike = abs(cached.avg_signed_score - baseline) > 0.3
+    
+    if is_spike:
+        st.markdown("---")
+        direction = "bullish" if cached.avg_signed_score > 0 else "bearish"
+        st.warning(f"**Sentiment spike detected**: News tone is unusually {direction} for {ticker}.")
+
+
+def display_sentiment_results_from_agg(agg, ticker: str, hours: int, articles):
+    """Display fresh sentiment results from aggregator."""
+    st.markdown("---")
+    st.markdown(f"### News sentiment for {ticker}")
+    st.caption(f"Based on {agg.article_count} articles from the last {hours} hours")
+    
+    # Main sentiment card
+    tone_color = {
+        "positive": PALETTE["sage_500"],
+        "negative": PALETTE["rose_500"],
+        "neutral": PALETTE["text_muted"],
+    }[agg.dominant_label]
+    
+    st.markdown(
+        f"""
+        <div style="background: white; padding: 1.75rem 2rem;
+                    border-radius: 4px; border: 1px solid {PALETTE['border_soft']};
+                    border-left: 4px solid {tone_color};
+                    margin: 1rem 0;">
+            <p style="color: {PALETTE['text_muted']}; font-size: 0.7rem;
+                      text-transform: uppercase; letter-spacing: 0.12em;
+                      font-weight: 700; margin: 0 0 0.5rem;">
+                Dominant news tone
+            </p>
+            <p style="font-family: 'Fraunces', serif; font-size: 2.5rem;
+                      font-weight: 900; color: {tone_color};
+                      margin: 0; letter-spacing: -0.02em;
+                      text-transform: lowercase;">
+                {agg.dominant_label}
+            </p>
+            <p style="color: {PALETTE['text_secondary']}; font-size: 0.875rem;
+                      margin: 0.375rem 0 0; font-weight: 500;">
+                Strength: {agg.sentiment_strength}
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    
+    # Metrics
+    st.markdown("### Sentiment breakdown")
+    col1, col2, col3, col4 = st.columns(4)
+    
+    with col1:
+        st.metric("Positive", f"{agg.avg_positive:.1%}")
+    with col2:
+        st.metric("Neutral", f"{agg.avg_neutral:.1%}")
+    with col3:
+        st.metric("Negative", f"{agg.avg_negative:.1%}")
+    with col4:
+        st.metric("Signed score", f"{agg.avg_signed_score:+.2f}")
+    
+    # Distribution
+    st.markdown("---")
+    st.markdown("### Article distribution")
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
+        st.metric("Positive articles", agg.positive_count)
+    with col2:
+        st.metric("Neutral articles", agg.neutral_count)
+    with col3:
+        st.metric("Negative articles", agg.negative_count)
+    
+    # Spike detection
+    from signalon.sentiment.aggregator import detect_sentiment_spike
+    is_spike = detect_sentiment_spike(agg, baseline_avg_score=0.0, spike_threshold=0.3)
+    
+    if is_spike:
+        st.markdown("---")
+        direction = "bullish" if agg.avg_signed_score > 0 else "bearish"
+        st.warning(f"**Sentiment spike detected**: News tone is unusually {direction} for {ticker}.")
+    
+    # Show recent articles
+    st.markdown("---")
+    st.markdown("### Recent articles")
+    
+    # Sort by published date, newest first
+    sorted_articles = sorted(
+        agg.article_scores,
+        key=lambda x: x[0].published,
+        reverse=True
+    )
+    
+    for article, score in sorted_articles[:10]:
+        with st.expander(f"{article.title} ({article.source})"):
+            st.caption(f"Published: {article.published.strftime('%Y-%m-%d %H:%M UTC')}")
+            st.caption(f"[Read full article]({article.link})")
+            
+            sentiment_color = {
+                "positive": PALETTE["sage_500"],
+                "negative": PALETTE["rose_500"],
+                "neutral": PALETTE["text_muted"],
+            }[score.label]
+            
+            st.markdown(
+                f"<p style='color: {sentiment_color}; font-weight: 600; margin-top: 0.5rem;'>"
+                f"Sentiment: {score.label.upper()} ({score.confidence:.0%})</p>",
+                unsafe_allow_html=True
+            )
+            
+            if article.summary:
+                st.markdown(f"_{article.summary[:200]}..._")
 
 
 def render_divergence():
@@ -390,46 +631,6 @@ def render_divergence():
     )
     st.warning("Coming in week 5. Requires the divergence ML model.")
 
-
-def render_methodology():
-    st.markdown("# Methodology")
-    st.markdown(
-        f"""
-        <p style="color: {PALETTE['text_secondary']}; line-height: 1.75;
-                  font-size: 1.0625rem; max-width: 720px;">
-        Every signal in SignalOn is computed transparently from public data,
-        with its data quality tagged honestly: real (live API data),
-        curated (manually verified), or estimated (interpolated).
-        </p>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    st.markdown("### Data sources")
-    st.markdown("""
-- **Earnings call transcripts**: SEC EDGAR (free, public). 8-K, 10-Q, 10-K filings.
-- **Crowd sentiment**: Reddit API (PRAW) and financial news RSS feeds.
-- **Price data**: yfinance (Yahoo Finance backend).
-    """)
-
-    st.markdown("### Models")
-    st.markdown("""
-- **Management tone**: [FinBERT](https://huggingface.co/ProsusAI/finbert) — a BERT
-  model fine-tuned on financial communications. Outputs probabilities over
-  positive, negative, and neutral classes.
-- **Crowd sentiment**: FinBERT applied to Reddit posts and news headlines,
-  aggregated per ticker over rolling time windows.
-- **Divergence detector**: XGBoost classifier trained on historical pairs of
-  (management tone, crowd sentiment, macro regime) mapped to forward return direction.
-    """)
-
-    st.markdown("### Limitations")
-    st.markdown("""
-- SEC filings are not full earnings call transcripts. True transcript integration
-  is on the roadmap.
-- Reddit sentiment is biased toward retail and may diverge from institutional flows.
-- Divergence model is statistical, not causal. Divergence does not guarantee a move.
-    """)
 
 def render_backtest():
     st.markdown("# Backtest view")
@@ -522,6 +723,48 @@ def render_backtest():
                   help=f"{correct_1m} correct out of {total_1m} filings")
     else:
         st.info("Not enough data yet for accuracy calculation.")
+
+
+def render_methodology():
+    st.markdown("# Methodology")
+    st.markdown(
+        f"""
+        <p style="color: {PALETTE['text_secondary']}; line-height: 1.75;
+                  font-size: 1.0625rem; max-width: 720px;">
+        Every signal in SignalOn is computed transparently from public data,
+        with its data quality tagged honestly: real (live API data),
+        curated (manually verified), or estimated (interpolated).
+        </p>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("### Data sources")
+    st.markdown("""
+- **Earnings call transcripts**: SEC EDGAR (free, public). 8-K, 10-Q, 10-K filings.
+- **Crowd sentiment**: Financial news RSS feeds from Yahoo Finance, Reuters, CNBC, MarketWatch, Seeking Alpha.
+- **Price data**: yfinance (Yahoo Finance backend).
+    """)
+
+    st.markdown("### Models")
+    st.markdown("""
+- **Management tone**: [FinBERT](https://huggingface.co/ProsusAI/finbert) — a BERT
+  model fine-tuned on financial communications. Outputs probabilities over
+  positive, negative, and neutral classes.
+- **News sentiment**: FinBERT applied to financial news headlines and summaries,
+  aggregated per ticker over rolling time windows.
+- **Divergence detector**: XGBoost classifier trained on historical pairs of
+  (management tone, news sentiment, macro regime) mapped to forward return direction.
+    """)
+
+    st.markdown("### Limitations")
+    st.markdown("""
+- SEC filings are not full earnings call transcripts. True transcript integration
+  is on the roadmap.
+- News sentiment relies on RSS feeds which may have delayed updates.
+- Divergence model is statistical, not causal. Divergence does not guarantee a move.
+    """)
+
 
 if __name__ == "__main__":
     main()
