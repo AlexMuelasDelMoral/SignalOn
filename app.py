@@ -18,7 +18,11 @@ st.set_page_config(
 )
 
 apply_theme()
-
+# Start background scheduler (runs once per session)
+from signalon.utils.scheduler import start_scheduler
+if "scheduler_started" not in st.session_state:
+    start_scheduler()
+    st.session_state["scheduler_started"] = True
 
 def main():
     with st.sidebar:
@@ -43,14 +47,47 @@ def main():
                 "Ticker explorer",
                 "Filing analyzer",
                 "Live sentiment",
-                "Market Pulse",
+                "Market pulse",
+                "Divergence signals",
                 "Backtest view",
                 "Methodology",
             ],
             label_visibility="collapsed",
         )
 
-        st.markdown("<br><br>", unsafe_allow_html=True)
+        # Scheduler status
+        st.markdown("<br>", unsafe_allow_html=True)
+        st.markdown(
+            f"<hr style='border-top: 1px solid {PALETTE['border_soft']}; margin: 0.5rem 0;'>",
+            unsafe_allow_html=True,
+        )
+        
+        from signalon.utils.scheduler import get_scheduler_status
+        status = get_scheduler_status()
+        
+        status_color = PALETTE["sage_500"] if status["running"] else PALETTE["rose_500"]
+        status_text = "Live" if status["running"] else "Stopped"
+        
+        st.markdown(
+            f"<p style='font-size:10px;color:{PALETTE['text_muted']};font-weight:700;"
+            f"letter-spacing:0.1em;text-transform:uppercase;margin:0 0 6px;'>Auto-refresh</p>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            f"<span style='color:{status_color};font-size:11px;font-weight:600;'>"
+            f"● {status_text}</span> "
+            f"<span style='color:{PALETTE['text_muted']};font-size:11px;'>"
+            f"{status['watchlist_size']} tickers</span>",
+            unsafe_allow_html=True,
+        )
+        for job_name, job_info in status["jobs"].items():
+            st.markdown(
+                f"<p style='font-size:10px;color:{PALETTE['text_muted']};margin:3px 0;'>"
+                f"{job_name.capitalize()}: {job_info['next_run']}</p>",
+                unsafe_allow_html=True,
+            )
+
+        st.markdown("<br>", unsafe_allow_html=True)
         st.markdown(
             f"<p style='color: {PALETTE['text_muted']}; font-size: 0.65rem; "
             f"text-align: center; text-transform: uppercase; "
@@ -66,8 +103,10 @@ def main():
         render_filing_analyzer()
     elif page == "Live sentiment":
         render_live_sentiment()
-    elif page == "Market Pulse":
-        render_divergence()
+    elif page == "Market pulse":
+        render_market_pulse()
+    elif page == "Divergence signals":
+        render_divergence_signals()
     elif page == "Backtest view":
         render_backtest()
     elif page == "Methodology":
@@ -94,7 +133,7 @@ def render_home():
         signal_card(
             "02",
             "What the crowd thinks",
-            "Live Reddit and news sentiment, scored continuously. "
+            "Live news sentiment, scored continuously. "
             "Rolling trends, spike alerts, divergence flags.",
         )
     with col3:
@@ -125,8 +164,7 @@ def render_home():
     )
 
     st.markdown("<br>", unsafe_allow_html=True)
-    st.info("Use the sidebar to start exploring. "
-            "The Filing Analyzer has a working demo.")
+    st.info("Use the sidebar to start exploring. The Filing Analyzer has a working demo.")
 
 
 def render_ticker_explorer():
@@ -145,14 +183,11 @@ def render_ticker_explorer():
 
     col1, col2, col3 = st.columns(3)
     with col1:
-        st.metric("Mgmt tone", "—",
-                  help="From most recent earnings call (coming soon)")
+        st.metric("Mgmt tone", "—", help="From most recent earnings call (coming soon)")
     with col2:
-        st.metric("Crowd sentiment 24h", "—",
-                  help="Live Reddit + news (coming soon)")
+        st.metric("Crowd sentiment 24h", "—", help="Live news sentiment (coming soon)")
     with col3:
-        st.metric("Last 1d return", "—",
-                  help="Most recent close vs prior")
+        st.metric("Last 1d return", "—", help="Most recent close vs prior")
 
     st.markdown("<br>", unsafe_allow_html=True)
     st.warning("The unified ticker view is the week 6 milestone. "
@@ -168,7 +203,6 @@ def render_filing_analyzer():
         unsafe_allow_html=True,
     )
 
-    # Initialize database
     from signalon.data.database import init_db
     init_db()
 
@@ -189,7 +223,6 @@ def render_filing_analyzer():
                 st.error(f"No filings found for {ticker}. Check the ticker symbol.")
                 return
             
-            # Cache them
             for f in filings:
                 save_filing(
                     ticker=f.ticker,
@@ -203,7 +236,6 @@ def render_filing_analyzer():
             st.session_state["current_ticker"] = ticker
             st.session_state["show_filings"] = True
 
-    # Show cached filings if available
     if st.session_state.get("show_filings") and st.session_state.get("current_ticker") == ticker:
         st.markdown("---")
         st.markdown("### Recent filings")
@@ -227,16 +259,13 @@ def render_filing_analyzer():
 def analyze_filing(filing):
     """Analyze a filing with FinBERT and fetch price returns."""
     from signalon.data.database import (
-        get_sentiment_for_filing, 
-        save_sentiment,
-        get_returns_for_filing,
-        save_returns,
+        get_sentiment_for_filing, save_sentiment,
+        get_returns_for_filing, save_returns,
     )
     from signalon.data.edgar import fetch_and_extract_mda
     from signalon.data.returns import get_returns
     from signalon.nlp.finbert import score_long_document
     
-    # Check sentiment cache first
     cached_sentiment = get_sentiment_for_filing(filing.id)
     
     if cached_sentiment:
@@ -260,7 +289,6 @@ def analyze_filing(filing):
         with st.spinner("Scoring sentiment (this may take 30-60 seconds)..."):
             result = score_long_document(mda_text)
         
-        # Cache sentiment
         save_sentiment(
             filing_id=filing.id,
             ticker=filing.ticker,
@@ -279,7 +307,6 @@ def analyze_filing(filing):
         result_neu = result.neutral
         result_signed = result.signed_score
     
-    # Fetch price returns
     cached_returns = get_returns_for_filing(filing.id)
     
     if cached_returns:
@@ -289,7 +316,6 @@ def analyze_filing(filing):
         with st.spinner("Fetching price returns from filing date..."):
             returns_snapshot = get_returns(filing.ticker, filing.filing_date)
         
-        # Cache returns
         save_returns(
             filing_id=filing.id,
             ticker=filing.ticker,
@@ -300,10 +326,8 @@ def analyze_filing(filing):
             return_3m=returns_snapshot.horizons.get("3m"),
             return_6m=returns_snapshot.horizons.get("6m"),
         )
-        
         returns_data = get_returns_for_filing(filing.id)
     
-    # Display sentiment results
     tone_color = {
         "positive": PALETTE["sage_500"],
         "negative": PALETTE["rose_500"],
@@ -311,28 +335,15 @@ def analyze_filing(filing):
     }[result_label]
     
     st.markdown(
-        f"""
-        <div style="background: white; padding: 1.75rem 2rem;
-                    border-radius: 4px; border: 1px solid {PALETTE['border_soft']};
-                    border-left: 4px solid {tone_color};
-                    margin: 1.5rem 0;">
-            <p style="color: {PALETTE['text_muted']}; font-size: 0.7rem;
-                      text-transform: uppercase; letter-spacing: 0.12em;
-                      font-weight: 700; margin: 0 0 0.5rem;">
-                Management tone
-            </p>
-            <p style="font-family: 'Fraunces', serif; font-size: 2.5rem;
-                      font-weight: 900; color: {tone_color};
-                      margin: 0; letter-spacing: -0.02em;
-                      text-transform: lowercase;">
-                {result_label}
-            </p>
-            <p style="color: {PALETTE['text_secondary']}; font-size: 0.875rem;
-                      margin: 0.375rem 0 0; font-weight: 500;">
-                Confidence: {result_confidence:.0%}
-            </p>
-        </div>
-        """,
+        f'<div style="background: white; padding: 1.75rem 2rem; border-radius: 4px; '
+        f'border: 1px solid {PALETTE["border_soft"]}; border-left: 4px solid {tone_color}; '
+        f'margin: 1.5rem 0;"><p style="color: {PALETTE["text_muted"]}; font-size: 0.7rem; '
+        f'text-transform: uppercase; letter-spacing: 0.12em; font-weight: 700; margin: 0 0 0.5rem;">'
+        f'Management tone</p><p style="font-family: \'Fraunces\', serif; font-size: 2.5rem; '
+        f'font-weight: 900; color: {tone_color}; margin: 0; letter-spacing: -0.02em; '
+        f'text-transform: lowercase;">{result_label}</p>'
+        f'<p style="color: {PALETTE["text_secondary"]}; font-size: 0.875rem; '
+        f'margin: 0.375rem 0 0; font-weight: 500;">Confidence: {result_confidence:.0%}</p></div>',
         unsafe_allow_html=True,
     )
     
@@ -347,7 +358,6 @@ def analyze_filing(filing):
     with col4:
         st.metric("Signed score", f"{result_signed:+.2f}")
     
-    # Display returns
     st.markdown("---")
     st.markdown("### What the price did")
     st.caption(f"Returns measured from filing date: {filing.filing_date}")
@@ -392,7 +402,7 @@ def render_live_sentiment():
     
     col1, col2 = st.columns([3, 1])
     with col1:
-        hours_back = st.slider("Time window (hours)", min_value=6, max_value=72, value=24, step=6)
+        hours_back = st.slider("Time window (hours)", min_value=24, max_value=720, value=168, step=24)
     with col2:
         st.markdown("<br>", unsafe_allow_html=True)
         fetch_button = st.button("Fetch news sentiment", type="primary")
@@ -401,8 +411,7 @@ def render_live_sentiment():
         st.info("Enter a ticker to get started.")
         return
     
-    # Check cache first
-    cached = get_recent_news_sentiment(ticker, hours=1)  # Cache valid for 1 hour
+    cached = get_recent_news_sentiment(ticker, hours=1)
     
     if cached and not fetch_button:
         st.success(f"Using cached sentiment from {cached.fetched_at} UTC")
@@ -412,40 +421,36 @@ def render_live_sentiment():
     if fetch_button:
         with st.spinner(f"Fetching news for {ticker} from the last {hours_back} hours..."):
             articles = get_news_for_ticker(ticker, hours_back=hours_back)
-    
-    if not articles:
-        st.warning(f"No news articles found for {ticker} in the last {hours_back} hours. "
-                  f"Try a different ticker or extend the time window.")
-        return
-    
-    st.info(f"Found {len(articles)} articles mentioning {ticker}. Scoring with FinBERT...")
-    
-    # Analyze sentiment
-    with st.spinner("Analyzing sentiment (this may take 15-30 seconds)..."):
-        agg = aggregate_sentiment_for_ticker(ticker, articles, time_window_hours=hours_back)
-    
-    # Also analyze market impact and save to database
-    from signalon.sentiment.market_impact import analyze_impact
-    from signalon.data.database import save_news_impact
-    
-    impact_count = 0
-    for article in articles:
-        impacts = analyze_impact(article.title, article.summary or "")
-        for impact in impacts:
-            save_news_impact(
-                article_title=article.title,
-                article_link=article.link,
-                asset_name=impact.asset_name,
-                asset_class=impact.asset_class,
-                direction=impact.direction,
-                confidence=impact.confidence,
-            )
-            impact_count += 1
-    
-    if impact_count > 0:
-        st.success(f"Detected {impact_count} cross-asset impacts (view in Market Pulse)")
         
-        # Save to cache
+        if not articles:
+            st.warning(f"No news articles found for {ticker} in the last {hours_back} hours.")
+            return
+        
+        st.info(f"Found {len(articles)} articles mentioning {ticker}. Scoring with FinBERT...")
+        
+        with st.spinner("Analyzing sentiment (this may take 15-30 seconds)..."):
+            agg = aggregate_sentiment_for_ticker(ticker, articles, time_window_hours=hours_back)
+        
+        from signalon.sentiment.market_impact import analyze_impact
+        from signalon.data.database import save_news_impact
+        
+        impact_count = 0
+        for article in articles:
+            impacts = analyze_impact(article.title, article.summary or "")
+            for impact in impacts:
+                save_news_impact(
+                    article_title=article.title,
+                    article_link=article.link,
+                    asset_name=impact.asset_name,
+                    asset_class=impact.asset_class,
+                    direction=impact.direction,
+                    confidence=impact.confidence,
+                )
+                impact_count += 1
+        
+        if impact_count > 0:
+            st.success(f"Detected {impact_count} cross-asset impacts (view in Market Pulse)")
+        
         save_news_sentiment(
             ticker=ticker,
             article_count=agg.article_count,
@@ -460,7 +465,6 @@ def render_live_sentiment():
             dominant_label=agg.dominant_label,
         )
         
-        # Display results
         display_sentiment_results_from_agg(agg, ticker, hours_back, articles)
 
 
@@ -470,7 +474,6 @@ def display_sentiment_results(cached, ticker: str, hours: int):
     st.markdown(f"### News sentiment for {ticker}")
     st.caption(f"Based on {cached.article_count} articles from the last {hours} hours")
     
-    # Main sentiment card
     tone_color = {
         "positive": PALETTE["sage_500"],
         "negative": PALETTE["rose_500"],
@@ -478,35 +481,20 @@ def display_sentiment_results(cached, ticker: str, hours: int):
     }[cached.dominant_label]
     
     st.markdown(
-        f"""
-        <div style="background: white; padding: 1.75rem 2rem;
-                    border-radius: 4px; border: 1px solid {PALETTE['border_soft']};
-                    border-left: 4px solid {tone_color};
-                    margin: 1rem 0;">
-            <p style="color: {PALETTE['text_muted']}; font-size: 0.7rem;
-                      text-transform: uppercase; letter-spacing: 0.12em;
-                      font-weight: 700; margin: 0 0 0.5rem;">
-                Dominant news tone
-            </p>
-            <p style="font-family: 'Fraunces', serif; font-size: 2.5rem;
-                      font-weight: 900; color: {tone_color};
-                      margin: 0; letter-spacing: -0.02em;
-                      text-transform: lowercase;">
-                {cached.dominant_label}
-            </p>
-            <p style="color: {PALETTE['text_secondary']}; font-size: 0.875rem;
-                      margin: 0.375rem 0 0; font-weight: 500;">
-                {cached.article_count} articles analyzed
-            </p>
-        </div>
-        """,
+        f'<div style="background: white; padding: 1.75rem 2rem; border-radius: 4px; '
+        f'border: 1px solid {PALETTE["border_soft"]}; border-left: 4px solid {tone_color}; '
+        f'margin: 1rem 0;"><p style="color: {PALETTE["text_muted"]}; font-size: 0.7rem; '
+        f'text-transform: uppercase; letter-spacing: 0.12em; font-weight: 700; margin: 0 0 0.5rem;">'
+        f'Dominant news tone</p><p style="font-family: \'Fraunces\', serif; font-size: 2.5rem; '
+        f'font-weight: 900; color: {tone_color}; margin: 0; letter-spacing: -0.02em; '
+        f'text-transform: lowercase;">{cached.dominant_label}</p>'
+        f'<p style="color: {PALETTE["text_secondary"]}; font-size: 0.875rem; '
+        f'margin: 0.375rem 0 0; font-weight: 500;">{cached.article_count} articles analyzed</p></div>',
         unsafe_allow_html=True,
     )
     
-    # Metrics
     st.markdown("### Sentiment breakdown")
     col1, col2, col3, col4 = st.columns(4)
-    
     with col1:
         st.metric("Positive", f"{cached.avg_positive:.1%}")
     with col2:
@@ -516,11 +504,9 @@ def display_sentiment_results(cached, ticker: str, hours: int):
     with col4:
         st.metric("Signed score", f"{cached.avg_signed_score:+.2f}")
     
-    # Distribution
     st.markdown("---")
     st.markdown("### Article distribution")
     col1, col2, col3 = st.columns(3)
-    
     with col1:
         st.metric("Positive articles", cached.positive_count)
     with col2:
@@ -528,10 +514,7 @@ def display_sentiment_results(cached, ticker: str, hours: int):
     with col3:
         st.metric("Negative articles", cached.negative_count)
     
-    # Spike detection
-    baseline = 0.0
-    is_spike = abs(cached.avg_signed_score - baseline) > 0.3
-    
+    is_spike = abs(cached.avg_signed_score) > 0.3
     if is_spike:
         st.markdown("---")
         direction = "bullish" if cached.avg_signed_score > 0 else "bearish"
@@ -544,7 +527,6 @@ def display_sentiment_results_from_agg(agg, ticker: str, hours: int, articles):
     st.markdown(f"### News sentiment for {ticker}")
     st.caption(f"Based on {agg.article_count} articles from the last {hours} hours")
     
-    # Main sentiment card
     tone_color = {
         "positive": PALETTE["sage_500"],
         "negative": PALETTE["rose_500"],
@@ -552,35 +534,20 @@ def display_sentiment_results_from_agg(agg, ticker: str, hours: int, articles):
     }[agg.dominant_label]
     
     st.markdown(
-        f"""
-        <div style="background: white; padding: 1.75rem 2rem;
-                    border-radius: 4px; border: 1px solid {PALETTE['border_soft']};
-                    border-left: 4px solid {tone_color};
-                    margin: 1rem 0;">
-            <p style="color: {PALETTE['text_muted']}; font-size: 0.7rem;
-                      text-transform: uppercase; letter-spacing: 0.12em;
-                      font-weight: 700; margin: 0 0 0.5rem;">
-                Dominant news tone
-            </p>
-            <p style="font-family: 'Fraunces', serif; font-size: 2.5rem;
-                      font-weight: 900; color: {tone_color};
-                      margin: 0; letter-spacing: -0.02em;
-                      text-transform: lowercase;">
-                {agg.dominant_label}
-            </p>
-            <p style="color: {PALETTE['text_secondary']}; font-size: 0.875rem;
-                      margin: 0.375rem 0 0; font-weight: 500;">
-                Strength: {agg.sentiment_strength}
-            </p>
-        </div>
-        """,
+        f'<div style="background: white; padding: 1.75rem 2rem; border-radius: 4px; '
+        f'border: 1px solid {PALETTE["border_soft"]}; border-left: 4px solid {tone_color}; '
+        f'margin: 1rem 0;"><p style="color: {PALETTE["text_muted"]}; font-size: 0.7rem; '
+        f'text-transform: uppercase; letter-spacing: 0.12em; font-weight: 700; margin: 0 0 0.5rem;">'
+        f'Dominant news tone</p><p style="font-family: \'Fraunces\', serif; font-size: 2.5rem; '
+        f'font-weight: 900; color: {tone_color}; margin: 0; letter-spacing: -0.02em; '
+        f'text-transform: lowercase;">{agg.dominant_label}</p>'
+        f'<p style="color: {PALETTE["text_secondary"]}; font-size: 0.875rem; '
+        f'margin: 0.375rem 0 0; font-weight: 500;">Strength: {agg.sentiment_strength}</p></div>',
         unsafe_allow_html=True,
     )
     
-    # Metrics
     st.markdown("### Sentiment breakdown")
     col1, col2, col3, col4 = st.columns(4)
-    
     with col1:
         st.metric("Positive", f"{agg.avg_positive:.1%}")
     with col2:
@@ -590,11 +557,9 @@ def display_sentiment_results_from_agg(agg, ticker: str, hours: int, articles):
     with col4:
         st.metric("Signed score", f"{agg.avg_signed_score:+.2f}")
     
-    # Distribution
     st.markdown("---")
     st.markdown("### Article distribution")
     col1, col2, col3 = st.columns(3)
-    
     with col1:
         st.metric("Positive articles", agg.positive_count)
     with col2:
@@ -602,7 +567,6 @@ def display_sentiment_results_from_agg(agg, ticker: str, hours: int, articles):
     with col3:
         st.metric("Negative articles", agg.negative_count)
     
-    # Spike detection
     from signalon.sentiment.aggregator import detect_sentiment_spike
     is_spike = detect_sentiment_spike(agg, baseline_avg_score=0.0, spike_threshold=0.3)
     
@@ -611,16 +575,10 @@ def display_sentiment_results_from_agg(agg, ticker: str, hours: int, articles):
         direction = "bullish" if agg.avg_signed_score > 0 else "bearish"
         st.warning(f"**Sentiment spike detected**: News tone is unusually {direction} for {ticker}.")
     
-    # Show recent articles
     st.markdown("---")
     st.markdown("### Recent articles")
     
-    # Sort by published date, newest first
-    sorted_articles = sorted(
-        agg.article_scores,
-        key=lambda x: x[0].published,
-        reverse=True
-    )
+    sorted_articles = sorted(agg.article_scores, key=lambda x: x[0].published, reverse=True)
     
     for article, score in sorted_articles[:10]:
         with st.expander(f"{article.title} ({article.source})"):
@@ -642,7 +600,8 @@ def display_sentiment_results_from_agg(agg, ticker: str, hours: int, articles):
             if article.summary:
                 st.markdown(f"_{article.summary[:200]}..._")
 
-def render_divergence():
+
+def render_market_pulse():
     st.markdown("# Market pulse")
     st.markdown(
         f'<p style="color: {PALETTE["text_muted"]}; '
@@ -652,13 +611,11 @@ def render_divergence():
     )
     
     from signalon.data.database import init_db, get_impacts_grouped_by_article
-    from signalon.sentiment.market_impact import get_display_name, ASSET_CATEGORIES
     
     init_db()
     
     st.markdown("---")
     
-    # Filter controls
     col1, col2 = st.columns([3, 1])
     with col1:
         asset_filter = st.selectbox(
@@ -667,7 +624,12 @@ def render_divergence():
             format_func=lambda x: x.capitalize() if x != "all" else "All assets",
         )
     with col2:
-        hours_back = st.selectbox("Time window", options=[4, 12, 24, 48], index=2, format_func=lambda x: f"{x}h")
+        hours_back = st.selectbox(
+            "Time window",
+            options=[4, 12, 24, 48, 168, 720],
+            index=2,
+            format_func=lambda x: f"{x}h" if x < 168 else ("7 days" if x == 168 else "30 days"),
+)
     
     fetch_button = st.button("Refresh market pulse", type="primary")
     
@@ -677,18 +639,15 @@ def render_divergence():
             from signalon.sentiment.market_impact import analyze_impact
             from signalon.data.database import save_news_impact
             
-            # Fetch fresh news
             articles = fetch_all_news(max_per_source=20)
             
             if not articles:
                 st.error("Could not fetch news. Please try again.")
                 return
             
-            # Analyze impact for each article
             saved_count = 0
-            for article in articles[:30]:  # Process top 30 articles
+            for article in articles[:30]:
                 impacts = analyze_impact(article.title, article.summary or "")
-                
                 if impacts:
                     for impact in impacts:
                         save_news_impact(
@@ -702,29 +661,23 @@ def render_divergence():
                         saved_count += 1
             
             st.success(f"Analyzed {len(articles[:30])} articles with {saved_count} asset impacts detected.")
-            st.session_state["market_pulse_refreshed"] = True
     
-    # Display impacts
     st.markdown("---")
     
     filter_val = None if asset_filter == "all" else asset_filter
     articles = get_impacts_grouped_by_article(hours=hours_back, asset_class=filter_val)
     
     if not articles:
-        st.info("No market-moving news found in the selected time window. Click 'Refresh market pulse' to fetch the latest news.")
+        st.info("No market-moving news found. Click 'Refresh market pulse' to fetch the latest news.")
         return
     
-    # Group by recency
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     
-    recent = []  # Last 2 hours
-    today = []   # 2-12 hours
-    older = []   # 12+ hours
+    recent, today, older = [], [], []
     
     for article in articles:
         created_str = article["created_at"]
-        # Handle both with and without timezone
         if "+" in created_str or created_str.endswith("Z"):
             created = datetime.fromisoformat(created_str.replace("Z", "+00:00"))
         else:
@@ -739,13 +692,12 @@ def render_divergence():
         else:
             older.append(article)
     
-    # Render sections
     if recent:
         st.markdown("### Breaking now")
         render_impact_cards(recent)
     
     if today:
-        st.markdown(f"### Last {hours_back} hours" if not recent else "### Earlier today")
+        st.markdown("### Earlier today" if recent else f"### Last {hours_back} hours")
         render_impact_cards(today)
     
     if older and hours_back > 12:
@@ -754,29 +706,24 @@ def render_divergence():
 
 
 def render_impact_cards(articles: list[dict]):
-    """Render impact cards for news articles."""
+    """Render news cards using Streamlit native components."""
     from signalon.sentiment.market_impact import get_display_name
     from datetime import datetime, timezone
     
     for article in articles:
-        # Determine overall sentiment
         bullish_count = sum(1 for i in article["impacts"] if i["direction"] == "bullish")
         bearish_count = sum(1 for i in article["impacts"] if i["direction"] == "bearish")
         
         if bullish_count > bearish_count:
-            badge_color = PALETTE["sage_500"]
-            badge_bg = "#EAF3DE"
             badge_text = "BULLISH"
+            badge_color = PALETTE["sage_500"]
         elif bearish_count > bullish_count:
-            badge_color = PALETTE["rose_500"]
-            badge_bg = "#FAECE7"
             badge_text = "BEARISH"
+            badge_color = PALETTE["rose_500"]
         else:
-            badge_color = PALETTE["text_muted"]
-            badge_bg = PALETTE["bg_secondary"]
             badge_text = "NEUTRAL"
+            badge_color = PALETTE["text_muted"]
         
-        # Time ago
         created_str = article["created_at"]
         if "+" in created_str or created_str.endswith("Z"):
             created = datetime.fromisoformat(created_str.replace("Z", "+00:00"))
@@ -793,38 +740,234 @@ def render_impact_cards(articles: list[dict]):
         else:
             time_ago = f"{age_minutes // 1440}d ago"
         
-        # Build impact tags HTML (deduplicated)
-        seen_assets = set()
-        unique_impacts = []
-        for impact in article["impacts"]:
-            if impact["asset_name"] not in seen_assets:
-                seen_assets.add(impact["asset_name"])
-                unique_impacts.append(impact)
-        
-        impact_tags = ""
-        for impact in unique_impacts[:8]:
-            direction = impact["direction"]
+        with st.container(border=True):
+            col1, col2 = st.columns([3, 1])
+            with col1:
+                st.markdown(
+                    f"<span style='color:{badge_color};font-weight:700;font-size:11px;letter-spacing:0.08em;'>{badge_text}</span> "
+                    f"<span style='color:{PALETTE['text_muted']};font-size:11px;font-weight:600;letter-spacing:0.06em;'>{time_ago}</span>",
+                    unsafe_allow_html=True,
+                )
             
-            if direction == "bullish":
-                arrow = "▲"
-                tag_color = PALETTE["violet_700"]
-                tag_bg = PALETTE["violet_50"]
-            elif direction == "bearish":
-                arrow = "▼"
-                tag_color = PALETTE["rose_500"]
-                tag_bg = "#FAECE7"
-            else:
-                arrow = "—"
-                tag_color = PALETTE["text_muted"]
-                tag_bg = PALETTE["bg_secondary"]
+            st.markdown(
+                f"<h4 style='font-family:Fraunces,serif;font-size:17px;font-weight:600;"
+                f"line-height:1.4;margin:6px 0 12px;color:{PALETTE['text_primary']};'>"
+                f"{article['article_title']}</h4>",
+                unsafe_allow_html=True,
+            )
             
-            display_name = get_display_name(impact["asset_name"])
-            impact_tags += f'<span style="display:inline-block;background:{tag_bg};color:{tag_color};font-size:11px;font-weight:600;padding:4px 10px;border-radius:4px;margin:0 6px 6px 0;letter-spacing:0.02em;">{display_name} <span style="font-size:10px;">{arrow}</span></span>'
+            seen = set()
+            unique_impacts = []
+            for impact in article["impacts"]:
+                if impact["asset_name"] not in seen:
+                    seen.add(impact["asset_name"])
+                    unique_impacts.append(impact)
+            
+            tags_html = ""
+            for impact in unique_impacts[:8]:
+                if impact["direction"] == "bullish":
+                    arrow = "▲"
+                    tag_bg = PALETTE["violet_50"]
+                    tag_color = PALETTE["violet_700"]
+                elif impact["direction"] == "bearish":
+                    arrow = "▼"
+                    tag_bg = "#FAECE7"
+                    tag_color = PALETTE["rose_500"]
+                else:
+                    arrow = "—"
+                    tag_bg = PALETTE["bg_secondary"]
+                    tag_color = PALETTE["text_muted"]
+                
+                name = get_display_name(impact["asset_name"])
+                tags_html += f'<span style="display:inline-block;background:{tag_bg};color:{tag_color};font-size:11px;font-weight:600;padding:4px 10px;border-radius:4px;margin:0 6px 6px 0;">{name} {arrow}</span>'
+            
+            if tags_html:
+                st.markdown(f"<div style='margin-bottom:8px;'>{tags_html}</div>", unsafe_allow_html=True)
+            
+            st.markdown(
+                f"<a href='{article['article_link']}' target='_blank' "
+                f"style='font-size:11px;color:{PALETTE['violet_500']};text-decoration:none;"
+                f"font-weight:600;text-transform:uppercase;letter-spacing:0.08em;'>Read article →</a>",
+                unsafe_allow_html=True,
+            )
+
+
+def render_divergence_signals():
+    st.markdown("# Divergence signals")
+    st.markdown(
+        f'<p style="color: {PALETTE["text_muted"]}; '
+        f'margin-top: -0.5rem; font-size: 1.0625rem;">'
+        f'When management tone and news sentiment disagree.</p>',
+        unsafe_allow_html=True,
+    )
+    
+    from signalon.signals.divergence import get_current_divergences, load_model
+    from signalon.data.database import init_db
+    
+    init_db()
+    model_data = load_model()
+    
+    st.markdown("---")
+    
+    if model_data is None:
+        with st.container(border=True):
+            st.markdown(
+                f"<p style='font-size:11px;color:{PALETTE['text_muted']};font-weight:700;"
+                f"letter-spacing:0.1em;text-transform:uppercase;margin:0 0 4px;'>Model status</p>"
+                f"<p style='font-family:Fraunces,serif;font-size:18px;font-weight:600;"
+                f"color:{PALETTE['text_primary']};margin:0 0 6px;'>No model trained yet</p>"
+                f"<p style='font-size:13px;color:{PALETTE['text_secondary']};margin:0;line-height:1.5;'>"
+                f"Analyze 10+ filings, fetch news sentiment for those tickers, then run "
+                f"<code>python scripts/train_divergence.py</code></p>",
+                unsafe_allow_html=True,
+            )
+    else:
+        cv_acc = model_data.get("cv_accuracy")
+        cv_text = f"CV accuracy: {cv_acc:.1%}" if cv_acc else "Training only (need 20+ samples for CV)"
         
-        # Render entire card as one HTML block
-        card_html = f"""<div style="background:white;border:0.5px solid {PALETTE['border_soft']};border-left:3px solid {PALETTE['violet_500']};border-radius:4px;padding:1.25rem 1.5rem;margin-bottom:16px;"><div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;"><span style="background:{badge_bg};color:{badge_color};font-size:10px;font-weight:700;padding:3px 9px;border-radius:3px;letter-spacing:0.08em;">{badge_text}</span><span style="font-size:11px;color:{PALETTE['text_muted']};font-weight:600;letter-spacing:0.06em;text-transform:uppercase;">{time_ago}</span></div><div style="font-family:'Fraunces',serif;font-size:18px;font-weight:600;line-height:1.35;margin-bottom:14px;color:{PALETTE['text_primary']};letter-spacing:-0.01em;">{article["article_title"]}</div><div style="margin-bottom:10px;">{impact_tags}</div><a href="{article["article_link"]}" target="_blank" style="font-size:11px;color:{PALETTE['violet_500']};text-decoration:none;font-weight:600;text-transform:uppercase;letter-spacing:0.1em;">Read article →</a></div>"""
+        with st.container(border=True):
+            st.markdown(
+                f"<p style='font-size:11px;color:{PALETTE['sage_500']};font-weight:700;"
+                f"letter-spacing:0.1em;text-transform:uppercase;margin:0 0 4px;'>Model active</p>"
+                f"<p style='font-family:Fraunces,serif;font-size:18px;font-weight:600;"
+                f"color:{PALETTE['text_primary']};margin:0 0 6px;'>"
+                f"XGBoost classifier · {model_data['n_samples']} samples</p>"
+                f"<p style='font-size:13px;color:{PALETTE['text_secondary']};margin:0;'>"
+                f"Train accuracy: {model_data['train_accuracy']:.1%} · {cv_text}</p>",
+                unsafe_allow_html=True,
+            )
+    
+    signals = get_current_divergences()
+    
+    if not signals:
+        st.info("No divergence data available. Analyze filings and fetch news sentiment to start.")
+        return
+    
+    st.markdown("### Current divergences")
+    st.caption(f"{len(signals)} ticker(s) with both filing and news data, sorted by magnitude")
+    
+    filter_type = st.selectbox(
+        "Filter by type",
+        options=["all", "mgmt_bullish_crowd_bearish", "mgmt_bearish_crowd_bullish", 
+                "aligned_bullish", "aligned_bearish", "neutral"],
+        format_func=lambda x: {
+            "all": "All signals",
+            "mgmt_bullish_crowd_bearish": "Mgmt bullish, crowd bearish",
+            "mgmt_bearish_crowd_bullish": "Mgmt bearish, crowd bullish",
+            "aligned_bullish": "Both bullish",
+            "aligned_bearish": "Both bearish",
+            "neutral": "No strong signal",
+        }[x],
+    )
+    
+    if filter_type != "all":
+        signals = [s for s in signals if s.divergence_type == filter_type]
+    
+    if not signals:
+        st.info(f"No signals matching filter.")
+        return
+    
+    st.markdown("<br>", unsafe_allow_html=True)
+    
+    for signal in signals:
+        render_divergence_card(signal)
+
+
+def render_divergence_card(signal):
+    """Render a divergence signal card using Streamlit native components."""
+    
+    type_styles = {
+        "mgmt_bullish_crowd_bearish": {
+            "color": PALETTE["amber_500"],
+            "label": "MGMT BULLISH · CROWD BEARISH",
+            "description": "Management is confident but the market disagrees",
+        },
+        "mgmt_bearish_crowd_bullish": {
+            "color": PALETTE["amber_500"],
+            "label": "MGMT BEARISH · CROWD BULLISH",
+            "description": "Management is hedging but the market is enthusiastic",
+        },
+        "aligned_bullish": {
+            "color": PALETTE["sage_500"],
+            "label": "ALIGNED BULLISH",
+            "description": "Management and crowd both positive",
+        },
+        "aligned_bearish": {
+            "color": PALETTE["rose_500"],
+            "label": "ALIGNED BEARISH",
+            "description": "Management and crowd both negative",
+        },
+        "neutral": {
+            "color": PALETTE["text_muted"],
+            "label": "NEUTRAL",
+            "description": "No strong directional signal from either source",
+        },
+    }
+    
+    style = type_styles.get(signal.divergence_type, type_styles["neutral"])
+    
+    with st.container(border=True):
+        # Header row: badge + ticker + filing date
+        col1, col2 = st.columns([3, 1])
+        with col1:
+            st.markdown(
+                f"<span style='background:{style['color']}22;color:{style['color']};"
+                f"font-size:10px;font-weight:700;padding:3px 9px;border-radius:3px;"
+                f"letter-spacing:0.08em;'>{style['label']}</span> "
+                f"<span style='font-family:Fraunces,serif;font-size:24px;font-weight:700;"
+                f"color:{PALETTE['text_primary']};letter-spacing:-0.02em;margin-left:8px;'>"
+                f"{signal.ticker}</span>",
+                unsafe_allow_html=True,
+            )
+        with col2:
+            st.markdown(
+                f"<p style='text-align:right;font-size:11px;color:{PALETTE['text_muted']};"
+                f"font-weight:600;letter-spacing:0.06em;text-transform:uppercase;margin-top:8px;'>"
+                f"Filed {signal.filing_date}</p>",
+                unsafe_allow_html=True,
+            )
         
-        st.markdown(card_html, unsafe_allow_html=True)
+        # Description
+        st.markdown(
+            f"<p style='font-size:13px;color:{PALETTE['text_secondary']};"
+            f"margin:8px 0 14px;line-height:1.5;font-style:italic;'>{style['description']}</p>",
+            unsafe_allow_html=True,
+        )
+        
+        # Score row using native columns + metrics
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("Mgmt tone", f"{signal.mgmt_tone_score:+.2f}")
+        with col2:
+            st.metric("News sentiment", f"{signal.news_sentiment_score:+.2f}")
+        with col3:
+            st.metric("Gap", f"{signal.divergence_magnitude:.2f}")
+        
+        # Prediction + Actual tags
+        tags = []
+        if signal.predicted_direction:
+            pred_arrow = "▲" if signal.predicted_direction == "up" else "▼"
+            pred_color = PALETTE["sage_500"] if signal.predicted_direction == "up" else PALETTE["rose_500"]
+            tags.append(
+                f"<span style='display:inline-block;background:{PALETTE['violet_50']};"
+                f"color:{PALETTE['violet_700']};padding:6px 12px;border-radius:4px;"
+                f"font-size:12px;font-weight:600;letter-spacing:0.04em;margin-right:8px;'>"
+                f"MODEL: <span style='color:{pred_color};'>{pred_arrow} {signal.predicted_direction.upper()}</span> "
+                f"({signal.prediction_confidence:.0%})</span>"
+            )
+        
+        if signal.actual_return_1m is not None:
+            actual_arrow = "▲" if signal.actual_return_1m > 0 else "▼"
+            actual_color = PALETTE["sage_500"] if signal.actual_return_1m > 0 else PALETTE["rose_500"]
+            tags.append(
+                f"<span style='display:inline-block;background:white;border:0.5px solid {PALETTE['border_soft']};"
+                f"padding:6px 12px;border-radius:4px;font-size:12px;font-weight:600;letter-spacing:0.04em;'>"
+                f"ACTUAL 1M: <span style='color:{actual_color};'>{actual_arrow} {signal.actual_return_1m:+.1f}%</span></span>"
+            )
+        
+        if tags:
+            st.markdown(f"<div style='margin-top:12px;'>{''.join(tags)}</div>", unsafe_allow_html=True)
+
 
 def render_backtest():
     st.markdown("# Backtest view")
@@ -847,23 +990,16 @@ def render_backtest():
     st.markdown(f"**{len(filings)} filings analyzed**")
     st.markdown("---")
     
-    # Create a table view
     import pandas as pd
-    
     df = pd.DataFrame(filings)
     
-    # Reorder and rename columns for display
     display_df = df[[
         "ticker", "form_type", "filing_date", "label", 
         "signed_score", "return_1d", "return_1w", "return_1m", "return_3m"
     ]].copy()
     
-    display_df.columns = [
-        "Ticker", "Form", "Date", "Tone", 
-        "Score", "1d", "1w", "1m", "3m"
-    ]
+    display_df.columns = ["Ticker", "Form", "Date", "Tone", "Score", "1d", "1w", "1m", "3m"]
     
-    # Format percentages
     for col in ["1d", "1w", "1m", "3m"]:
         display_df[col] = display_df[col].apply(
             lambda x: f"{x:+.1f}%" if pd.notna(x) else "—"
@@ -871,44 +1007,34 @@ def render_backtest():
     
     display_df["Score"] = display_df["Score"].apply(lambda x: f"{x:+.2f}")
     
-    st.dataframe(
-        display_df,
-        use_container_width=True,
-        hide_index=True,
-    )
+    st.dataframe(display_df, use_container_width=True, hide_index=True)
     
-    # Summary stats
     st.markdown("---")
     st.markdown("### Summary statistics")
     
     col1, col2, col3 = st.columns(3)
-    
     with col1:
         positive_count = sum(1 for f in filings if f["label"] == "positive")
         st.metric("Positive filings", positive_count)
-    
     with col2:
         negative_count = sum(1 for f in filings if f["label"] == "negative")
         st.metric("Negative filings", negative_count)
-    
     with col3:
         neutral_count = sum(1 for f in filings if f["label"] == "neutral")
         st.metric("Neutral filings", neutral_count)
     
-    # Direction accuracy (simple version)
     st.markdown("---")
     st.markdown("### Direction accuracy")
     st.caption("Did positive tone predict positive 1-month returns?")
     
     correct_1m = 0
     total_1m = 0
-    
     for f in filings:
         if f["return_1m"] is not None:
             total_1m += 1
-            predicted_direction = 1 if f["signed_score"] > 0 else -1
-            actual_direction = 1 if f["return_1m"] > 0 else -1
-            if predicted_direction == actual_direction:
+            predicted = 1 if f["signed_score"] > 0 else -1
+            actual = 1 if f["return_1m"] > 0 else -1
+            if predicted == actual:
                 correct_1m += 1
     
     if total_1m > 0:
@@ -936,27 +1062,22 @@ def render_methodology():
     st.markdown("### Data sources")
     st.markdown("""
 - **Earnings call transcripts**: SEC EDGAR (free, public). 8-K, 10-Q, 10-K filings.
-- **Crowd sentiment**: Financial news RSS feeds from Yahoo Finance, Reuters, CNBC, MarketWatch, Seeking Alpha.
+- **Crowd sentiment**: Financial news RSS from 22 sources including Yahoo Finance, Investing.com, Bloomberg, FT, WSJ, CNBC, MarketWatch, Reuters, AP, Nasdaq.
 - **Price data**: yfinance (Yahoo Finance backend).
     """)
 
     st.markdown("### Models")
     st.markdown("""
-- **Management tone**: [FinBERT](https://huggingface.co/ProsusAI/finbert) — a BERT
-  model fine-tuned on financial communications. Outputs probabilities over
-  positive, negative, and neutral classes.
-- **News sentiment**: FinBERT applied to financial news headlines and summaries,
-  aggregated per ticker over rolling time windows.
-- **Divergence detector**: XGBoost classifier trained on historical pairs of
-  (management tone, news sentiment, macro regime) mapped to forward return direction.
+- **Management tone**: [FinBERT](https://huggingface.co/ProsusAI/finbert) — a BERT model fine-tuned on financial communications.
+- **News sentiment**: FinBERT applied to news headlines and summaries, aggregated per ticker.
+- **Divergence detector**: XGBoost classifier trained on (management tone, news sentiment) → forward return direction.
     """)
 
     st.markdown("### Limitations")
     st.markdown("""
-- SEC filings are not full earnings call transcripts. True transcript integration
-  is on the roadmap.
-- News sentiment relies on RSS feeds which may have delayed updates.
-- Divergence model is statistical, not causal. Divergence does not guarantee a move.
+- SEC filings are not full earnings call transcripts.
+- News sentiment relies on RSS feeds with potential delays.
+- Divergence model is statistical, not causal.
     """)
 
 
