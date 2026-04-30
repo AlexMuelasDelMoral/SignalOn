@@ -154,26 +154,245 @@ def render_ticker_explorer():
     st.markdown(
         f'<p style="color: {PALETTE["text_muted"]}; '
         f'margin-top: -0.5rem; font-size: 1.0625rem;">'
-        f'Search any ticker to see all three signals in one place.</p>',
+        f'All three signals in one view.</p>',
         unsafe_allow_html=True,
     )
-
-    ticker = st.text_input("Ticker", value="AAPL", max_chars=8).upper().strip()
-
+    
+    from signalon.data.database import (
+        init_db, get_conn, get_recent_news_sentiment,
+    )
+    from signalon.signals.divergence import (
+        classify_divergence, calculate_divergence_magnitude,
+        predict_divergence_direction,
+    )
+    
+    init_db()
+    
+    st.markdown("---")
+    
+    ticker = st.text_input("Enter ticker", value="AAPL", max_chars=8).upper().strip()
+    
     if not ticker:
+        st.info("Enter a ticker to get started.")
         return
-
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.metric("Mgmt tone", "—", help="From most recent earnings call (coming soon)")
-    with col2:
-        st.metric("Crowd sentiment 24h", "—", help="Live news sentiment (coming soon)")
-    with col3:
-        st.metric("Last 1d return", "—", help="Most recent close vs prior")
-
-    st.markdown("<br>", unsafe_allow_html=True)
-    st.warning("The unified ticker view is the week 6 milestone. "
-               "Use the dedicated pages in the sidebar in the meantime.")
+    
+    # Fetch all data for this ticker
+    with get_conn() as conn:
+        # Most recent filing + sentiment
+        filing_row = conn.execute("""
+            SELECT 
+                f.filing_date, f.form_type,
+                s.label, s.confidence, s.signed_score,
+                s.positive, s.negative, s.neutral
+            FROM filings f
+            INNER JOIN sentiment_scores s ON f.id = s.filing_id
+            WHERE f.ticker = ?
+            ORDER BY f.filing_date DESC
+            LIMIT 1
+        """, (ticker,)).fetchone()
+        
+        # Most recent returns
+        returns_row = conn.execute("""
+            SELECT r.return_1d, r.return_1w, r.return_1m, r.return_3m, r.return_6m,
+                   r.reference_date
+            FROM price_returns r
+            INNER JOIN filings f ON r.filing_id = f.id
+            WHERE f.ticker = ?
+            ORDER BY f.filing_date DESC
+            LIMIT 1
+        """, (ticker,)).fetchone()
+    
+    # News sentiment
+    news = get_recent_news_sentiment(ticker, hours=720)
+    
+    has_filing = filing_row is not None
+    has_news = news is not None
+    has_returns = returns_row is not None
+    
+    if not has_filing and not has_news:
+        st.warning(f"No data for {ticker}. Analyze filings in the Filing Analyzer "
+                   f"and fetch news in Live Sentiment first.")
+        return
+    
+    # Signal 1: Management tone
+    st.markdown("### Signal 01 — What management said")
+    
+    if has_filing:
+        tone_color = {
+            "positive": PALETTE["sage_500"],
+            "negative": PALETTE["rose_500"],
+            "neutral": PALETTE["text_muted"],
+        }[filing_row["label"]]
+        
+        st.markdown(
+            f'<div style="background:white;padding:1.25rem 1.5rem;border-radius:4px;'
+            f'border:0.5px solid {PALETTE["border_soft"]};border-left:3px solid {tone_color};'
+            f'margin-bottom:1rem;">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;">'
+            f'<div>'
+            f'<p style="font-size:10px;color:{PALETTE["text_muted"]};font-weight:700;'
+            f'letter-spacing:0.1em;text-transform:uppercase;margin:0 0 4px;">'
+            f'{filing_row["form_type"]} · Filed {filing_row["filing_date"]}</p>'
+            f'<p style="font-family:Fraunces,serif;font-size:28px;font-weight:700;'
+            f'color:{tone_color};margin:0;letter-spacing:-0.02em;text-transform:lowercase;">'
+            f'{filing_row["label"]}</p></div>'
+            f'<div style="text-align:right;">'
+            f'<p style="font-size:10px;color:{PALETTE["text_muted"]};font-weight:700;'
+            f'letter-spacing:0.1em;text-transform:uppercase;margin:0 0 4px;">Signed score</p>'
+            f'<p style="font-family:Fraunces,serif;font-size:28px;font-weight:700;'
+            f'color:{PALETTE["text_primary"]};margin:0;">{filing_row["signed_score"]:+.2f}</p>'
+            f'</div></div></div>',
+            unsafe_allow_html=True,
+        )
+        
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("Positive", f"{filing_row['positive']:.1%}")
+        with col2:
+            st.metric("Neutral", f"{filing_row['neutral']:.1%}")
+        with col3:
+            st.metric("Negative", f"{filing_row['negative']:.1%}")
+    else:
+        st.info(f"No filing data for {ticker}. Analyze a filing in the Filing Analyzer.")
+    
+    # Signal 2: News sentiment
+    st.markdown("---")
+    st.markdown("### Signal 02 — What the crowd thinks")
+    
+    if has_news:
+        news_color = {
+            "positive": PALETTE["sage_500"],
+            "negative": PALETTE["rose_500"],
+            "neutral": PALETTE["text_muted"],
+        }[news.dominant_label]
+        
+        st.markdown(
+            f'<div style="background:white;padding:1.25rem 1.5rem;border-radius:4px;'
+            f'border:0.5px solid {PALETTE["border_soft"]};border-left:3px solid {news_color};'
+            f'margin-bottom:1rem;">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;">'
+            f'<div>'
+            f'<p style="font-size:10px;color:{PALETTE["text_muted"]};font-weight:700;'
+            f'letter-spacing:0.1em;text-transform:uppercase;margin:0 0 4px;">'
+            f'{news.article_count} articles analyzed</p>'
+            f'<p style="font-family:Fraunces,serif;font-size:28px;font-weight:700;'
+            f'color:{news_color};margin:0;letter-spacing:-0.02em;text-transform:lowercase;">'
+            f'{news.dominant_label}</p></div>'
+            f'<div style="text-align:right;">'
+            f'<p style="font-size:10px;color:{PALETTE["text_muted"]};font-weight:700;'
+            f'letter-spacing:0.1em;text-transform:uppercase;margin:0 0 4px;">Signed score</p>'
+            f'<p style="font-family:Fraunces,serif;font-size:28px;font-weight:700;'
+            f'color:{PALETTE["text_primary"]};margin:0;">{news.avg_signed_score:+.2f}</p>'
+            f'</div></div></div>',
+            unsafe_allow_html=True,
+        )
+        
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("Positive", f"{news.avg_positive:.1%}")
+        with col2:
+            st.metric("Neutral", f"{news.avg_neutral:.1%}")
+        with col3:
+            st.metric("Negative", f"{news.avg_negative:.1%}")
+    else:
+        st.info(f"No news data for {ticker}. Fetch news in Live Sentiment.")
+    
+    # Signal 3: Price returns
+    st.markdown("---")
+    st.markdown("### Signal 03 — What the price did")
+    
+    if has_returns:
+        st.caption(f"Returns from filing date: {returns_row['reference_date']}")
+        
+        col1, col2, col3, col4, col5 = st.columns(5)
+        
+        def fmt(val):
+            if val is None:
+                return "—"
+            return f"{val:+.1f}%"
+        
+        with col1:
+            st.metric("1 day", fmt(returns_row["return_1d"]))
+        with col2:
+            st.metric("1 week", fmt(returns_row["return_1w"]))
+        with col3:
+            st.metric("1 month", fmt(returns_row["return_1m"]))
+        with col4:
+            st.metric("3 months", fmt(returns_row["return_3m"]))
+        with col5:
+            st.metric("6 months", fmt(returns_row["return_6m"]))
+    else:
+        st.info(f"No return data for {ticker}.")
+    
+    # Divergence analysis
+    if has_filing and has_news:
+        st.markdown("---")
+        st.markdown("### Divergence analysis")
+        
+        mgmt_score = filing_row["signed_score"]
+        news_score = news.avg_signed_score
+        
+        div_type = classify_divergence(mgmt_score, news_score)
+        div_magnitude = calculate_divergence_magnitude(mgmt_score, news_score)
+        
+        type_labels = {
+            "mgmt_bullish_crowd_bearish": "Mgmt bullish, crowd bearish",
+            "mgmt_bearish_crowd_bullish": "Mgmt bearish, crowd bullish",
+            "aligned_bullish": "Both bullish",
+            "aligned_bearish": "Both bearish",
+            "neutral": "No strong signal",
+        }
+        
+        is_divergent = div_type in ("mgmt_bullish_crowd_bearish", "mgmt_bearish_crowd_bullish")
+        div_color = PALETTE["amber_500"] if is_divergent else PALETTE["text_muted"]
+        
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("Divergence type", type_labels[div_type])
+        with col2:
+            st.metric("Gap magnitude", f"{div_magnitude:.2f}")
+        with col3:
+            if is_divergent:
+                st.metric("Status", "DIVERGENCE DETECTED")
+            else:
+                st.metric("Status", "Aligned")
+        
+        # Model prediction
+        prediction = predict_divergence_direction(mgmt_score, news_score)
+        
+        if prediction:
+            pred_direction, pred_confidence = prediction
+            pred_arrow = "▲" if pred_direction == "up" else "▼"
+            pred_color = PALETTE["sage_500"] if pred_direction == "up" else PALETTE["rose_500"]
+            
+            st.markdown(
+                f'<div style="background:{PALETTE["violet_50"]};padding:1rem 1.25rem;'
+                f'border-radius:4px;margin-top:1rem;display:flex;align-items:center;'
+                f'justify-content:space-between;">'
+                f'<div>'
+                f'<p style="font-size:10px;color:{PALETTE["violet_700"]};font-weight:700;'
+                f'letter-spacing:0.1em;text-transform:uppercase;margin:0 0 4px;">'
+                f'Model prediction</p>'
+                f'<p style="font-family:Fraunces,serif;font-size:24px;font-weight:700;'
+                f'color:{pred_color};margin:0;">{pred_arrow} {pred_direction.upper()}</p></div>'
+                f'<div style="text-align:right;">'
+                f'<p style="font-size:10px;color:{PALETTE["violet_700"]};font-weight:700;'
+                f'letter-spacing:0.1em;text-transform:uppercase;margin:0 0 4px;">'
+                f'Confidence</p>'
+                f'<p style="font-family:Fraunces,serif;font-size:24px;font-weight:700;'
+                f'color:{PALETTE["violet_700"]};margin:0;">{pred_confidence:.0%}</p>'
+                f'</div></div>',
+                unsafe_allow_html=True,
+            )
+        
+        if is_divergent:
+            st.markdown(
+                f'<div style="background:#FAEEDA;padding:0.75rem 1rem;border-radius:4px;'
+                f'margin-top:0.75rem;font-size:13px;color:{PALETTE["amber_500"]};'
+                f'font-weight:500;">Somebody is wrong — management and the market disagree. '
+                f'Historically, these divergences precede outsized moves.</div>',
+                unsafe_allow_html=True,
+            )
 
 
 def render_filing_analyzer():
