@@ -18,11 +18,6 @@ st.set_page_config(
 )
 
 apply_theme()
-# Start background scheduler (runs once per session)
-from signalon.utils.scheduler import start_scheduler
-if "scheduler_started" not in st.session_state:
-    start_scheduler()
-    st.session_state["scheduler_started"] = True
 
 def main():
     with st.sidebar:
@@ -55,43 +50,30 @@ def main():
             label_visibility="collapsed",
         )
 
-        # Scheduler status
+        # Data status
         st.markdown("<br>", unsafe_allow_html=True)
         st.markdown(
             f"<hr style='border-top: 1px solid {PALETTE['border_soft']}; margin: 0.5rem 0;'>",
             unsafe_allow_html=True,
         )
         
-        from signalon.utils.scheduler import get_scheduler_status
-        status = get_scheduler_status()
+        from signalon.data.database import init_db, get_conn
+        init_db()
         
-        status_color = PALETTE["sage_500"] if status["running"] else PALETTE["rose_500"]
-        status_text = "Live" if status["running"] else "Stopped"
+        with get_conn() as conn:
+            filing_count = conn.execute("SELECT COUNT(DISTINCT ticker) FROM filings").fetchone()[0]
+            sentiment_count = conn.execute("SELECT COUNT(*) FROM sentiment_scores").fetchone()[0]
+            news_count = conn.execute("SELECT COUNT(DISTINCT ticker) FROM news_sentiment").fetchone()[0]
         
         st.markdown(
             f"<p style='font-size:10px;color:{PALETTE['text_muted']};font-weight:700;"
-            f"letter-spacing:0.1em;text-transform:uppercase;margin:0 0 6px;'>Auto-refresh</p>",
-            unsafe_allow_html=True,
-        )
-        st.markdown(
-            f"<span style='color:{status_color};font-size:11px;font-weight:600;'>"
-            f"● {status_text}</span> "
-            f"<span style='color:{PALETTE['text_muted']};font-size:11px;'>"
-            f"{status['watchlist_size']} tickers</span>",
-            unsafe_allow_html=True,
-        )
-        for job_name, job_info in status["jobs"].items():
-            st.markdown(
-                f"<p style='font-size:10px;color:{PALETTE['text_muted']};margin:3px 0;'>"
-                f"{job_name.capitalize()}: {job_info['next_run']}</p>",
-                unsafe_allow_html=True,
-            )
-
-        st.markdown("<br>", unsafe_allow_html=True)
-        st.markdown(
-            f"<p style='color: {PALETTE['text_muted']}; font-size: 0.65rem; "
-            f"text-align: center; text-transform: uppercase; "
-            f"letter-spacing: 0.15em; font-weight: 600;'>v0.1 — Early access</p>",
+            f"letter-spacing:0.1em;text-transform:uppercase;margin:0 0 6px;'>Data coverage</p>"
+            f"<p style='font-size:11px;color:{PALETTE['text_secondary']};margin:2px 0;'>"
+            f"{filing_count} tickers with filings</p>"
+            f"<p style='font-size:11px;color:{PALETTE['text_secondary']};margin:2px 0;'>"
+            f"{sentiment_count} filings analyzed</p>"
+            f"<p style='font-size:11px;color:{PALETTE['text_secondary']};margin:2px 0;'>"
+            f"{news_count} tickers with news</p>",
             unsafe_allow_html=True,
         )
 
