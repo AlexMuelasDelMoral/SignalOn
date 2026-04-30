@@ -1,4 +1,4 @@
-from signalon.sentiment.ingest import ingest_ticker
+from signalon_pkg.sentiment.ingest import ingest_ticker
 
 tickers = [
     "AAPL", "MSFT", "GOOGL", "AMZN", "META",

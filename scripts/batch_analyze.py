@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from signalon.data.database import init_db
+from signalon_pkg.data.database import init_db
 
 # Default watchlist — edit this to add/remove tickers
 DEFAULT_TICKERS = [
@@ -42,14 +42,14 @@ DEFAULT_TICKERS = [
 
 def analyze_filings_for_ticker(ticker: str) -> bool:
     """Fetch and analyze the most recent filing for a ticker."""
-    from signalon.data.edgar import get_recent_filings, fetch_and_extract_mda
-    from signalon.data.database import (
+    from signalon_pkg.data.edgar import get_recent_filings, fetch_and_extract_mda
+    from signalon_pkg.data.database import (
         save_filing, get_recent_filings_for_ticker,
         get_sentiment_for_filing, save_sentiment,
         get_returns_for_filing, save_returns,
     )
-    from signalon.data.returns import get_returns
-    from signalon.nlp.finbert import score_long_document
+    from signalon_pkg.data.returns import get_returns
+    from signalon_pkg.nlp.finbert import score_long_document
     
     print(f"  [{ticker}] Fetching filings...")
     
@@ -71,7 +71,7 @@ def analyze_filings_for_ticker(ticker: str) -> bool:
             )
             
             # Get the stored filing to access its ID
-            from signalon.data.database import get_filing_by_accession
+            from signalon_pkg.data.database import get_filing_by_accession
             stored = get_filing_by_accession(filing.accession)
             if not stored:
                 continue
@@ -131,10 +131,10 @@ def analyze_filings_for_ticker(ticker: str) -> bool:
 
 def fetch_news_for_ticker(ticker: str, days: int = 30) -> bool:
     """Fetch and score news sentiment for a ticker."""
-    from signalon.sentiment.news import get_news_for_ticker
-    from signalon.sentiment.aggregator import aggregate_sentiment_for_ticker
-    from signalon.sentiment.market_impact import analyze_impact
-    from signalon.data.database import save_news_sentiment, save_news_impact
+    from signalon_pkg.sentiment.news import get_news_for_ticker
+    from signalon_pkg.sentiment.aggregator import aggregate_sentiment_for_ticker
+    from signalon_pkg.sentiment.market_impact import analyze_impact
+    from signalon_pkg.data.database import save_news_sentiment, save_news_impact
     
     print(f"  [{ticker}] Fetching news ({days} days)...")
     
@@ -234,7 +234,7 @@ def run_batch(
     # Retrain model after batch
     if do_filings:
         print("Retraining divergence model...")
-        from signalon.signals.divergence import build_training_dataset, train_divergence_model, save_model
+        from signalon_pkg.signals.divergence import build_training_dataset, train_divergence_model, save_model
         df = build_training_dataset()
         if not df.empty and len(df) >= 4:
             model_data = train_divergence_model(df)

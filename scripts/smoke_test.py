@@ -7,7 +7,7 @@ Run after first install to verify everything works end-to-end:
 The first run downloads ~440MB for the FinBERT weights.
 """
 
-from signalon.nlp.finbert import score_text
+from signalon_pkg.nlp.finbert import score_text
 
 
 SAMPLES = [

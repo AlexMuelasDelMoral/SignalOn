@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from signalon.ui.theme import PALETTE, apply_theme, signal_card
+from signalon_pkg.ui.theme import PALETTE, apply_theme, signal_card
 
 st.set_page_config(
     page_title="SignalOn",
@@ -57,8 +57,8 @@ def main():
             unsafe_allow_html=True,
         )
         
-        from signalon.data.database import init_db, get_conn
-        init_db()
+        from signalon_pkg.data.database import init_db, get_conn
+``
         
         with get_conn() as conn:
             filing_count = conn.execute("SELECT COUNT(DISTINCT ticker) FROM filings").fetchone()[0]
@@ -158,10 +158,10 @@ def render_ticker_explorer():
         unsafe_allow_html=True,
     )
     
-    from signalon.data.database import (
+    from signalon_pkg.data.database import (
         init_db, get_conn, get_recent_news_sentiment,
     )
-    from signalon.signals.divergence import (
+    from signalon_pkg.signals.divergence import (
         classify_divergence, calculate_divergence_magnitude,
         predict_divergence_direction,
     )
@@ -404,7 +404,7 @@ def render_filing_analyzer():
         unsafe_allow_html=True,
     )
 
-    from signalon.data.database import init_db
+    from signalon_pkg.data.database import init_db
     init_db()
 
     ticker = st.text_input("Enter ticker", value="AAPL", max_chars=8).upper().strip()
@@ -415,8 +415,8 @@ def render_filing_analyzer():
 
     if st.button("Fetch recent filings", type="primary"):
         with st.spinner(f"Fetching filings for {ticker} from SEC EDGAR..."):
-            from signalon.data.edgar import get_recent_filings
-            from signalon.data.database import save_filing
+            from signalon_pkg.data.edgar import get_recent_filings
+            from signalon_pkg.data.database import save_filing
             
             filings = get_recent_filings(ticker, forms=("10-Q", "10-K"), limit=5)
             
@@ -441,7 +441,7 @@ def render_filing_analyzer():
         st.markdown("---")
         st.markdown("### Recent filings")
         
-        from signalon.data.database import get_recent_filings_for_ticker
+        from signalon_pkg.data.database import get_recent_filings_for_ticker
         cached = get_recent_filings_for_ticker(ticker, limit=5)
         
         if not cached:
@@ -459,13 +459,13 @@ def render_filing_analyzer():
 
 def analyze_filing(filing):
     """Analyze a filing with FinBERT and fetch price returns."""
-    from signalon.data.database import (
+    from signalon_pkg.data.database import (
         get_sentiment_for_filing, save_sentiment,
         get_returns_for_filing, save_returns,
     )
-    from signalon.data.edgar import fetch_and_extract_mda
-    from signalon.data.returns import get_returns
-    from signalon.nlp.finbert import score_long_document
+    from signalon_pkg.data.edgar import fetch_and_extract_mda
+    from signalon_pkg.data.returns import get_returns
+    from signalon_pkg.nlp.finbert import score_long_document
     
     cached_sentiment = get_sentiment_for_filing(filing.id)
     
@@ -591,9 +591,9 @@ def render_live_sentiment():
         unsafe_allow_html=True,
     )
     
-    from signalon.data.database import init_db, get_recent_news_sentiment, save_news_sentiment
-    from signalon.sentiment.news import get_news_for_ticker
-    from signalon.sentiment.aggregator import aggregate_sentiment_for_ticker
+    from signalon_pkg.data.database import init_db, get_recent_news_sentiment, save_news_sentiment
+    from signalon_pkg.sentiment.news import get_news_for_ticker
+    from signalon_pkg.sentiment.aggregator import aggregate_sentiment_for_ticker
     
     init_db()
     
@@ -632,8 +632,8 @@ def render_live_sentiment():
         with st.spinner("Analyzing sentiment (this may take 15-30 seconds)..."):
             agg = aggregate_sentiment_for_ticker(ticker, articles, time_window_hours=hours_back)
         
-        from signalon.sentiment.market_impact import analyze_impact
-        from signalon.data.database import save_news_impact
+        from signalon_pkg.sentiment.market_impact import analyze_impact
+        from signalon_pkg.data.database import save_news_impact
         
         impact_count = 0
         for article in articles:
@@ -768,7 +768,7 @@ def display_sentiment_results_from_agg(agg, ticker: str, hours: int, articles):
     with col3:
         st.metric("Negative articles", agg.negative_count)
     
-    from signalon.sentiment.aggregator import detect_sentiment_spike
+    from signalon_pkg.sentiment.aggregator import detect_sentiment_spike
     is_spike = detect_sentiment_spike(agg, baseline_avg_score=0.0, spike_threshold=0.3)
     
     if is_spike:
@@ -811,7 +811,7 @@ def render_market_pulse():
         unsafe_allow_html=True,
     )
     
-    from signalon.data.database import init_db, get_impacts_grouped_by_article
+    from signalon_pkg.data.database import init_db, get_impacts_grouped_by_article
     
     init_db()
     
@@ -836,9 +836,9 @@ def render_market_pulse():
     
     if fetch_button:
         with st.spinner("Fetching latest financial news and analyzing impact..."):
-            from signalon.sentiment.news import fetch_all_news
-            from signalon.sentiment.market_impact import analyze_impact
-            from signalon.data.database import save_news_impact
+            from signalon_pkg.sentiment.news import fetch_all_news
+            from signalon_pkg.sentiment.market_impact import analyze_impact
+            from signalon_pkg.data.database import save_news_impact
             
             articles = fetch_all_news(max_per_source=20)
             
@@ -908,7 +908,7 @@ def render_market_pulse():
 
 def render_impact_cards(articles: list[dict]):
     """Render news cards using Streamlit native components."""
-    from signalon.sentiment.market_impact import get_display_name
+    from signalon_pkg.sentiment.market_impact import get_display_name
     from datetime import datetime, timezone
     
     for article in articles:
@@ -1002,8 +1002,8 @@ def render_divergence_signals():
         unsafe_allow_html=True,
     )
     
-    from signalon.signals.divergence import get_current_divergences, load_model
-    from signalon.data.database import init_db
+    from signalon_pkg.signals.divergence import get_current_divergences, load_model
+    from signalon_pkg.data.database import init_db
     
     init_db()
     model_data = load_model()
@@ -1179,7 +1179,7 @@ def render_backtest():
         unsafe_allow_html=True,
     )
     
-    from signalon.data.database import init_db, get_all_analyzed_filings
+    from signalon_pkg.data.database import init_db, get_all_analyzed_filings
     init_db()
     
     filings = get_all_analyzed_filings()

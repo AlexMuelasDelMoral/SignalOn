@@ -1,6 +1,6 @@
-from signalon.data.edgar import fetch_latest_10q_text
-from signalon.nlp.finbert import score_long_document
-from signalon.sentiment.db import get_conn
+from signalon_pkg.data.edgar import fetch_latest_10q_text
+from signalon_pkg.nlp.finbert import score_long_document
+from signalon_pkg.sentiment.db import get_conn
 
 def ingest_ticker(ticker: str):
     filing = fetch_latest_10q_text(ticker)

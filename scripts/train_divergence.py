@@ -16,7 +16,7 @@ from pathlib import Path
 # Add parent directory to path so we can import signalon
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from signalon.signals.divergence import (
+from signalon_pkg.signals.divergence import (
     build_training_dataset,
     train_divergence_model,
     save_model,

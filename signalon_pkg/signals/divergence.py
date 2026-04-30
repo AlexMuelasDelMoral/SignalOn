@@ -81,7 +81,7 @@ def build_training_dataset() -> pd.DataFrame:
     Signal: divergence between management's last public statement and
     current market sentiment. Predicts whether this gap resolves up or down.
     """
-    from signalon.data.database import get_conn
+    from signalon_pkg.data.database import get_conn
     
     with get_conn() as conn:
         query = """
@@ -145,7 +145,7 @@ def get_news_score_for_ticker_near_date(ticker: str, date_str: str) -> Optional[
     Signal interpretation: divergence between what management said in their
     most recent filing and what the market thinks today.
     """
-    from signalon.data.database import get_conn
+    from signalon_pkg.data.database import get_conn
     
     with get_conn() as conn:
         row = conn.execute("""
@@ -281,7 +281,7 @@ def get_current_divergences() -> list[DivergenceSignal]:
     
     Returns a list of DivergenceSignal objects with predictions if model is loaded.
     """
-    from signalon.data.database import get_conn
+    from signalon_pkg.data.database import get_conn
     
     with get_conn() as conn:
         # Get all tickers that have both filing sentiment and news sentiment

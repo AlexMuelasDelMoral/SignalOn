@@ -13,8 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from signalon.nlp.finbert import score_batch, SentimentScore
-from signalon.sentiment.news import NewsArticle
+from signalon_pkg.nlp.finbert import score_batch, SentimentScore
+from signalon_pkg.sentiment.news import NewsArticle
 
 
 @dataclass

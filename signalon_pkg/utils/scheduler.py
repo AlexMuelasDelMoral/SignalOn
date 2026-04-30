@@ -62,10 +62,10 @@ def _mark_ran(job_name: str):
 
 def run_news_job():
     """Fetch and score news for all watchlist tickers."""
-    from signalon.sentiment.news import get_news_for_ticker
-    from signalon.sentiment.aggregator import aggregate_sentiment_for_ticker
-    from signalon.sentiment.market_impact import analyze_impact
-    from signalon.data.database import (
+    from signalon_pkg.sentiment.news import get_news_for_ticker
+    from signalon_pkg.sentiment.aggregator import aggregate_sentiment_for_ticker
+    from signalon_pkg.sentiment.market_impact import analyze_impact
+    from signalon_pkg.data.database import (
         save_news_sentiment, save_news_impact, init_db
     )
     
@@ -118,14 +118,14 @@ def run_news_job():
 
 def run_filings_job():
     """Check for new filings for all watchlist tickers."""
-    from signalon.data.edgar import get_recent_filings, fetch_and_extract_mda
-    from signalon.data.database import (
+    from signalon_pkg.data.edgar import get_recent_filings, fetch_and_extract_mda
+    from signalon_pkg.data.database import (
         save_filing, get_filing_by_accession,
         get_sentiment_for_filing, save_sentiment,
         get_returns_for_filing, save_returns, init_db,
     )
-    from signalon.data.returns import get_returns
-    from signalon.nlp.finbert import score_long_document
+    from signalon_pkg.data.returns import get_returns
+    from signalon_pkg.nlp.finbert import score_long_document
     
     init_db()
     logger.info("Scheduler: starting filings job")
@@ -192,7 +192,7 @@ def run_filings_job():
 
 def run_model_job():
     """Retrain the divergence model."""
-    from signalon.signals.divergence import (
+    from signalon_pkg.signals.divergence import (
         build_training_dataset, train_divergence_model, save_model
     )
     

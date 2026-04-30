@@ -2,8 +2,8 @@
 
 import streamlit as st
 
-from signalon.data.edgar import fetch_latest_10q_text
-from signalon.nlp.finbert import score_long_document
+from signalon_pkg.data.edgar import fetch_latest_10q_text
+from signalon_pkg.nlp.finbert import score_long_document
 
 
 st.header("📄 SEC 10‑Q Sentiment Analyzer")
