@@ -1080,6 +1080,17 @@ def render_methodology():
 - Divergence model is statistical, not causal.
     """)
 
+    st.markdown("### Divergence signal — methodology note")
+    st.markdown("""
+The divergence detector compares management tone from the most recent SEC filing
+against current news sentiment. This measures whether the market has revised its
+view since management last spoke publicly.
+
+**Known limitation**: True temporal alignment (news sentiment from the same week
+as the filing) requires a paid historical news API. The current implementation
+uses the most recent available news sentiment as a proxy for market opinion.
+This is documented transparently and represents a known area for improvement.
+""")
 
 if __name__ == "__main__":
     main()

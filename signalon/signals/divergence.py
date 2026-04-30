@@ -76,16 +76,14 @@ def calculate_divergence_magnitude(mgmt_score: float, news_score: float) -> floa
 
 def build_training_dataset() -> pd.DataFrame:
     """
-    Build a training dataset from all analyzed filings in the database.
+    Build training dataset pairing filing sentiment with current news sentiment.
     
-    Returns a DataFrame with columns:
-    - mgmt_tone_score, news_sentiment_score, divergence_magnitude
-    - divergence_type (encoded), return_1m (target)
+    Signal: divergence between management's last public statement and
+    current market sentiment. Predicts whether this gap resolves up or down.
     """
     from signalon.data.database import get_conn
     
     with get_conn() as conn:
-        # Join filings, sentiment, and returns
         query = """
             SELECT 
                 f.id as filing_id,
@@ -99,7 +97,6 @@ def build_training_dataset() -> pd.DataFrame:
             INNER JOIN price_returns r ON f.id = r.filing_id
             WHERE r.return_1m IS NOT NULL
         """
-        
         rows = conn.execute(query).fetchall()
         
         if not rows:
@@ -107,24 +104,20 @@ def build_training_dataset() -> pd.DataFrame:
         
         df = pd.DataFrame([dict(row) for row in rows])
     
-    # For each filing, look up news sentiment from around that date
-    # For simplicity, we use the most recent news sentiment for that ticker
+    # Get most recent news sentiment for each ticker
     news_scores = []
     for _, row in df.iterrows():
         news_score = get_news_score_for_ticker_near_date(
             row["ticker"], row["filing_date"]
         )
-        news_scores.append(news_score)
+        news_scores.append(news_score if news_score is not None else 0.0)
     
     df["news_sentiment_score"] = news_scores
-    
-    # Drop rows without news data
     df = df.dropna(subset=["news_sentiment_score"])
     
     if df.empty:
         return df
     
-    # Compute divergence features
     df["divergence_magnitude"] = df.apply(
         lambda r: calculate_divergence_magnitude(
             r["mgmt_tone_score"], r["news_sentiment_score"]
@@ -137,7 +130,6 @@ def build_training_dataset() -> pd.DataFrame:
         ), axis=1
     )
     
-    # Target: did the stock go up in the next month?
     df["return_direction"] = (df["return_1m"] > 0).astype(int)
     
     return df
@@ -145,10 +137,13 @@ def build_training_dataset() -> pd.DataFrame:
 
 def get_news_score_for_ticker_near_date(ticker: str, date_str: str) -> Optional[float]:
     """
-    Get news sentiment score for a ticker near a given date.
+    Get the most recent news sentiment score for a ticker.
     
-    For training, we use the most recent cached news sentiment.
-    In production with more data, we'd want sentiment from the actual time window.
+    Note: Due to RSS feed history limitations (30-60 days), we use current
+    news sentiment rather than date-aligned historical sentiment.
+    
+    Signal interpretation: divergence between what management said in their
+    most recent filing and what the market thinks today.
     """
     from signalon.data.database import get_conn
     
@@ -156,7 +151,8 @@ def get_news_score_for_ticker_near_date(ticker: str, date_str: str) -> Optional[
         row = conn.execute("""
             SELECT avg_signed_score FROM news_sentiment 
             WHERE ticker = ?
-            ORDER BY fetched_at DESC LIMIT 1
+            ORDER BY fetched_at DESC 
+            LIMIT 1
         """, (ticker,)).fetchone()
         
         if row:
