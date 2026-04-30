@@ -58,8 +58,9 @@ def main():
         )
         
         from signalon_pkg.data.database import init_db, get_conn
-``
         
+        init_db()
+
         with get_conn() as conn:
             filing_count = conn.execute("SELECT COUNT(DISTINCT ticker) FROM filings").fetchone()[0]
             sentiment_count = conn.execute("SELECT COUNT(*) FROM sentiment_scores").fetchone()[0]
