@@ -3,9 +3,9 @@ plotly>=5.20.0
 pandas>=2.2.0
 numpy>=1.26.0
 
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
 transformers>=4.40.0
-torch>=2.2.0
-torchvision>=0.17.0
 scikit-learn>=1.4.0
 xgboost>=2.0.0
 
@@ -14,12 +14,7 @@ requests>=2.31.0
 beautifulsoup4>=4.12.0
 lxml>=5.1.0
 
-praw>=7.7.0
 feedparser>=6.0.0
 
 python-dotenv>=1.0.0
-apscheduler>=3.10.0
 sqlalchemy>=2.0.0
-
-pytest>=8.0.0
-black>=24.0.0
